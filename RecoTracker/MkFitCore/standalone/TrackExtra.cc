@@ -256,7 +256,7 @@ namespace mkfit {
                                                   const bool isBkFit) {
     // get temporary reco track params
     const SVector6& trkParams = trk.parameters();
-    const SMatrixSym66& trkErrs = trk.errors();
+    const SMatrixSym66 trkErrs = trk.state().errorsCCS();
 
     // get bin used for cuts in dphi, chi2 based on pt
     const int bin = getMatchBin(trk.pT());
@@ -472,7 +472,7 @@ namespace mkfit {
     if (cmsswTrackID >= 0) {
       // get tmps for chi2, dphi
       const SVector6& trkParams = trk.parameters();
-      const SMatrixSym66& trkErrs = trk.errors();
+      const SMatrixSym66 trkErrs = trk.state().errorsCCS();
 
       // temps needed for chi2
       SVector2 trkParamsR;

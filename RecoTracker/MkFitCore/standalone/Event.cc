@@ -13,7 +13,15 @@
 
 namespace {
   std::unique_ptr<mkfit::Validation> dummyValidation(mkfit::Validation::make_validation("dummy", nullptr));
-}
+
+  // The data files hold CCS track errors; mkFit's tracks hold curvilinear ones (see TrackState). The CCS parameters
+  // are kept.
+  void errors_from_ccs_to_curvilinear(mkfit::TrackState &st) { st.convertErrorsFromCCSToCurvilinear(); }
+  void errors_from_ccs_to_curvilinear(mkfit::TrackVec &tv) {
+    for (auto &t : tv)
+      errors_from_ccs_to_curvilinear(t.state_nc());
+  }
+}  // namespace
 
 namespace mkfit {
 
@@ -233,12 +241,15 @@ namespace mkfit {
 
     int nt = read_tracks(fp, simTracks_);
     Config::nTracks = nt;
+    errors_from_ccs_to_curvilinear(simTracks_);
 
     if (data_file.hasSimTrackStates()) {
       int nts;
       fread(&nts, sizeof(int), 1, fp);
       simTrackStates_.resize(nts);
       fread(&simTrackStates_[0], sizeof(TrackState), nts, fp);
+      for (auto &st : simTrackStates_)
+        errors_from_ccs_to_curvilinear(st);
     }
 
     // Genuinely optional on the read side, unlike simTrackStates_ above: without
@@ -284,6 +295,7 @@ namespace mkfit {
     if (data_file.hasSeeds()) {
       int ns = read_tracks(fp, seedTracks_, Config::seedInput != cmsswSeeds);
       (void)ns;
+      errors_from_ccs_to_curvilinear(seedTracks_);
 
 #ifdef DUMP_SEEDS
       printf("Read %i seedtracks (neg value means actual reading was skipped)\n", ns);
@@ -323,6 +335,7 @@ namespace mkfit {
     if (data_file.hasCmsswTracks()) {
       nert = read_tracks(fp, cmsswTracks_, !Config::readCmsswTracks);
       (void)nert;
+      errors_from_ccs_to_curvilinear(cmsswTracks_);
     }
 
     /*

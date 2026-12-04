@@ -740,6 +740,8 @@ namespace mkfit {
         e(0,0) = e(1,1) = e(2,2) = sp*sp;
         e(3,3) = 1.0e-4f * st.invpT() * st.invpT();   // 1 % on 1/pT
         e(4,4) = e(5,5) = sa*sa;
+        // Given in CCS; mkFit's tracks hold curvilinear errors.
+        seed.state_nc().convertErrorsFromCCSToCurvilinear();
       }
       for (int i = 0; i < n_seed_hits; ++i) seed.addHitIdx(hots[i], 0.0f);
       seed.setLabel(is);

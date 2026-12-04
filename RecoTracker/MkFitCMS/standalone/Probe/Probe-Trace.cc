@@ -108,8 +108,8 @@ namespace mkfit {
                                         float &sig_q, float &sig_phi) {
       const double x = ts.parameters[0], y = ts.parameters[1];
       const double r2 = x*x + y*y;
-      const double exx = ts.errors.At(0,0), eyy = ts.errors.At(1,1), exy = ts.errors.At(0,1);
-      sig_q = barrel ? (float) std::sqrt(std::max(0.0, (double) ts.errors.At(2,2)))
+      const double exx = ts.errCCS(0,0), eyy = ts.errCCS(1,1), exy = ts.errCCS(0,1);
+      sig_q = barrel ? (float) std::sqrt(std::max(0.0, (double) ts.errCCS(2,2)))
                      : (r2 > 0 ? (float) std::sqrt(std::max(0.0,
                          (x*x*exx + 2*x*y*exy + y*y*eyy) / r2)) : -1.f);
       sig_phi = r2 > 0 ? (float) std::sqrt(std::max(0.0,
@@ -702,17 +702,18 @@ namespace mkfit {
       // which is PSD of rank <= 2 for a 2-D measurement. Same content, no H, no
       // P^-1, and well conditioned. Whitened by P's own diagonal so the
       // eigenvalues are dimensionless -- a congruence, so rank and inertia,
-      // which are the only things read here, are unchanged.
-      double sc[6];
+      // which are the only things read here, are unchanged. The states hold the
+      // curvilinear 5x5 (see TrackState), the same content as the CCS 6x6.
+      double sc[5];
       bool okp = true;
-      for (int i = 0; i < 6; ++i) {
+      for (int i = 0; i < 5; ++i) {
         const double d = ku.propagated_state.errors.At(i,i);
         if (!(d > 0)) { okp = false; break; }
         sc[i] = 1.0 / std::sqrt(d);
       }
       if (!okp) { ++g_ki.n_singular; continue; }
-      TMatrixDSym D(6);
-      for (int i = 0; i < 6; ++i)
+      TMatrixDSym D(5);
+      for (int i = 0; i < 5; ++i)
         for (int j = 0; j <= i; ++j) {
           const double v = ((double) ku.propagated_state.errors.At(i,j) -
                             (double) ku.updated_state.errors.At(i,j)) * sc[i] * sc[j];
@@ -720,12 +721,12 @@ namespace mkfit {
         }
       g_ki.cond.push_back(1.0);   // not used in this form
       TMatrixDSymEigen eig(D);
-      TVectorD ev6 = eig.GetEigenValues();              // descending
-      std::vector<double> e(6);
-      for (int i = 0; i < 6; ++i) e[i] = ev6[i];
+      TVectorD ev5 = eig.GetEigenValues();              // descending
+      std::vector<double> e(5);
+      for (int i = 0; i < 5; ++i) e[i] = ev5[i];
       std::sort(e.begin(), e.end(), std::greater<double>());
       g_ki.l1.push_back(e[0]); g_ki.l2.push_back(e[1]); g_ki.l3.push_back(e[2]);
-      g_ki.neg.push_back(e[5]);
+      g_ki.neg.push_back(e[4]);
       g_ki.layer.push_back(hm.layer);
       ++g_ki.n;
     }

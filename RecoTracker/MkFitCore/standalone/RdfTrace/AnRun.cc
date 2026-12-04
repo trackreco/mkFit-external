@@ -869,12 +869,12 @@ void AnRun::Run_Stage2_RootState_Covariance_Check() {
   .Define("seed_pt", EV_GATHER(trSeeds_, pT(), "seed_id"))
   .Define("valid_s2", "stage2_root_state_id >= 0")
   // Extract 6 diagonal covariance elements
-  .Define("cov_00", EV_GATHER(trCandStates_, state.errors(0, 0), "stage2_root_state_id"))
-  .Define("cov_11", EV_GATHER(trCandStates_, state.errors(1, 1), "stage2_root_state_id"))
-  .Define("cov_22", EV_GATHER(trCandStates_, state.errors(2, 2), "stage2_root_state_id"))
-  .Define("cov_33", EV_GATHER(trCandStates_, state.errors(3, 3), "stage2_root_state_id"))
-  .Define("cov_44", EV_GATHER(trCandStates_, state.errors(4, 4), "stage2_root_state_id"))
-  .Define("cov_55", EV_GATHER(trCandStates_, state.errors(5, 5), "stage2_root_state_id"))
+  .Define("cov_00", EV_GATHER(trCandStates_, state.errCCS(0, 0), "stage2_root_state_id"))
+  .Define("cov_11", EV_GATHER(trCandStates_, state.errCCS(1, 1), "stage2_root_state_id"))
+  .Define("cov_22", EV_GATHER(trCandStates_, state.errCCS(2, 2), "stage2_root_state_id"))
+  .Define("cov_33", EV_GATHER(trCandStates_, state.errCCS(3, 3), "stage2_root_state_id"))
+  .Define("cov_44", EV_GATHER(trCandStates_, state.errCCS(4, 4), "stage2_root_state_id"))
+  .Define("cov_55", EV_GATHER(trCandStates_, state.errCCS(5, 5), "stage2_root_state_id"))
 
   // Log10 versions (using Transform - cleaner)
   // .Define("log10_cov_00", "log10_safe(cov_00)")

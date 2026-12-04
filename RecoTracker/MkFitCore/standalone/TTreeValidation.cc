@@ -1475,7 +1475,7 @@ namespace mkfit {
           pt_mc_seed_eff_ = initLayTS.pT();
           phi_mc_seed_eff_ = initLayTS.momPhi();
           eta_mc_seed_eff_ = initLayTS.momEta();
-          helixchi2_seed_eff_ = computeHelixChi2(initLayTS.parameters, seedtrack.parameters(), seedtrack.errors());
+          helixchi2_seed_eff_ = computeHelixChi2(initLayTS.parameters, seedtrack.parameters(), seedtrack.state().errorsCCS());
 
           mcTSmask_seed_eff_ = 1;
         } else if (Config::tryToSaveSimInfo)  // can enter this block if: we actually read sim track states, but could not find the mchit OR we chose not to read the sim track states
@@ -1484,7 +1484,7 @@ namespace mkfit {
           pt_mc_seed_eff_ = pt_mc_gen_eff_;
           phi_mc_seed_eff_ = phi_mc_gen_eff_;
           eta_mc_seed_eff_ = eta_mc_gen_eff_;
-          helixchi2_seed_eff_ = computeHelixChi2(simtrack.parameters(), seedtrack.parameters(), seedtrack.errors());
+          helixchi2_seed_eff_ = computeHelixChi2(simtrack.parameters(), seedtrack.parameters(), seedtrack.state().errorsCCS());
 
           mcTSmask_seed_eff_ = 0;
         } else {
@@ -1603,7 +1603,7 @@ namespace mkfit {
           pt_mc_build_eff_ = initLayTS.pT();
           phi_mc_build_eff_ = initLayTS.momPhi();
           eta_mc_build_eff_ = initLayTS.momEta();
-          helixchi2_build_eff_ = computeHelixChi2(initLayTS.parameters, buildtrack.parameters(), buildtrack.errors());
+          helixchi2_build_eff_ = computeHelixChi2(initLayTS.parameters, buildtrack.parameters(), buildtrack.state().errorsCCS());
 
           mcTSmask_build_eff_ = 1;
         } else if (Config::tryToSaveSimInfo)  // can enter this block if: we actually read sim track states, but could not find the mchit OR we chose not to read the sim track states
@@ -1612,7 +1612,7 @@ namespace mkfit {
           pt_mc_build_eff_ = pt_mc_gen_eff_;
           phi_mc_build_eff_ = phi_mc_gen_eff_;
           eta_mc_build_eff_ = eta_mc_gen_eff_;
-          helixchi2_build_eff_ = computeHelixChi2(simtrack.parameters(), buildtrack.parameters(), buildtrack.errors());
+          helixchi2_build_eff_ = computeHelixChi2(simtrack.parameters(), buildtrack.parameters(), buildtrack.state().errorsCCS());
 
           mcTSmask_build_eff_ = 0;
         } else {
@@ -1729,7 +1729,7 @@ namespace mkfit {
           pt_mc_fit_eff_ = initLayTS.pT();
           phi_mc_fit_eff_ = initLayTS.momPhi();
           eta_mc_fit_eff_ = initLayTS.momEta();
-          helixchi2_fit_eff_ = computeHelixChi2(initLayTS.parameters, fittrack.parameters(), fittrack.errors());
+          helixchi2_fit_eff_ = computeHelixChi2(initLayTS.parameters, fittrack.parameters(), fittrack.state().errorsCCS());
 
           mcTSmask_fit_eff_ = 1;
         } else if (Config::tryToSaveSimInfo)  // can enter this block if: we actually read sim track states, but could not find the mchit OR we chose not to read the sim track states
@@ -1738,7 +1738,7 @@ namespace mkfit {
           pt_mc_fit_eff_ = pt_mc_gen_eff_;
           phi_mc_fit_eff_ = phi_mc_gen_eff_;
           eta_mc_fit_eff_ = eta_mc_gen_eff_;
-          helixchi2_fit_eff_ = computeHelixChi2(simtrack.parameters(), fittrack.parameters(), fittrack.errors());
+          helixchi2_fit_eff_ = computeHelixChi2(simtrack.parameters(), fittrack.parameters(), fittrack.state().errorsCCS());
 
           mcTSmask_fit_eff_ = 0;
         } else {
@@ -1954,14 +1954,14 @@ namespace mkfit {
           pt_mc_seed_FR_ = initLayTS.pT();
           phi_mc_seed_FR_ = initLayTS.momPhi();
           eta_mc_seed_FR_ = initLayTS.momEta();
-          helixchi2_seed_FR_ = computeHelixChi2(initLayTS.parameters, seedtrack.parameters(), seedtrack.errors());
+          helixchi2_seed_FR_ = computeHelixChi2(initLayTS.parameters, seedtrack.parameters(), seedtrack.state().errorsCCS());
 
           mcTSmask_seed_FR_ = 1;
         } else if (Config::tryToSaveSimInfo) {
           pt_mc_seed_FR_ = simtrack.pT();
           phi_mc_seed_FR_ = simtrack.momPhi();
           eta_mc_seed_FR_ = simtrack.momEta();
-          helixchi2_seed_FR_ = computeHelixChi2(simtrack.parameters(), seedtrack.parameters(), seedtrack.errors());
+          helixchi2_seed_FR_ = computeHelixChi2(simtrack.parameters(), seedtrack.parameters(), seedtrack.state().errorsCCS());
 
           mcTSmask_seed_FR_ = 0;
         } else {
@@ -2068,14 +2068,14 @@ namespace mkfit {
             pt_mc_build_FR_ = initLayTS.pT();
             phi_mc_build_FR_ = initLayTS.momPhi();
             eta_mc_build_FR_ = initLayTS.momEta();
-            helixchi2_build_FR_ = computeHelixChi2(initLayTS.parameters, buildtrack.parameters(), buildtrack.errors());
+            helixchi2_build_FR_ = computeHelixChi2(initLayTS.parameters, buildtrack.parameters(), buildtrack.state().errorsCCS());
 
             mcTSmask_build_FR_ = 1;
           } else if (Config::tryToSaveSimInfo) {
             pt_mc_build_FR_ = simtrack.pT();
             phi_mc_build_FR_ = simtrack.momPhi();
             eta_mc_build_FR_ = simtrack.momEta();
-            helixchi2_build_FR_ = computeHelixChi2(simtrack.parameters(), buildtrack.parameters(), buildtrack.errors());
+            helixchi2_build_FR_ = computeHelixChi2(simtrack.parameters(), buildtrack.parameters(), buildtrack.state().errorsCCS());
 
             mcTSmask_build_FR_ = 0;
           } else {
@@ -2229,14 +2229,14 @@ namespace mkfit {
             pt_mc_fit_FR_ = initLayTS.pT();
             phi_mc_fit_FR_ = initLayTS.momPhi();
             eta_mc_fit_FR_ = initLayTS.momEta();
-            helixchi2_fit_FR_ = computeHelixChi2(initLayTS.parameters, fittrack.parameters(), fittrack.errors());
+            helixchi2_fit_FR_ = computeHelixChi2(initLayTS.parameters, fittrack.parameters(), fittrack.state().errorsCCS());
 
             mcTSmask_fit_FR_ = 1;
           } else if (Config::tryToSaveSimInfo) {
             pt_mc_fit_FR_ = simtrack.pT();
             phi_mc_fit_FR_ = simtrack.momPhi();
             eta_mc_fit_FR_ = simtrack.momEta();
-            helixchi2_fit_FR_ = computeHelixChi2(simtrack.parameters(), fittrack.parameters(), fittrack.errors());
+            helixchi2_fit_FR_ = computeHelixChi2(simtrack.parameters(), fittrack.parameters(), fittrack.state().errorsCCS());
 
             mcTSmask_fit_FR_ = 0;
           } else {
