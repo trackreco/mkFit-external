@@ -28,8 +28,6 @@ namespace mkfit {
 
     bool dumpForPlots = false;
 
-    bool cf_seeding = false;
-    bool cf_fitting = false;
 
     bool quality_val = false;
     bool readSimHitStates = false;

@@ -157,8 +157,6 @@ void initGeom() {
 namespace {
   int g_start_event = 1;
 
-  bool g_run_fit_std = false;
-
   bool g_run_build_default = true;
   bool g_run_build_ce = false;
   bool g_run_build_mimi = false;
@@ -335,7 +333,7 @@ void test_standard() {
             int maxHits_thisthread = 0;
             int maxLayer_thisthread = 0;
             for (int b = 0; b < Config::finderReportBestOutOfN; ++b) {
-              t_cur[0] = 0;  // t_cur[0] = (g_run_fit_std) ? runFittingTestPlex(ev, plex_tracks) : 0;
+              t_cur[0] = 0;
               t_cur[1] = (g_run_build_default || g_run_build_ce) ? runBuildingTestPlexCloneEngine(ev, eoh, mkb) : 0;
               if (g_run_build_mimi)
                 t_cur_iter = runBtpCe_MultiIter(ev, eoh, mkb, Config::nItersCMSSW);
@@ -547,12 +545,6 @@ int main(int argc, const char* argv[]) {
           "  --hits-per-task  <int>   number of layer1 hits per task when using find seeds (def: %d)\n"
           "\n----------------------------------------------------------------------------------------------------------"
           "\n\n"
-          "FittingTestMPlex options\n\n"
-          "  --fit-std                run standard fitting test (def: %s)\n"
-          "  --cf-fitting             enable conformal fit before fitting tracks to get initial estimate of track "
-          "parameters and errors (def: %s)\n"
-          "\n----------------------------------------------------------------------------------------------------------"
-          "\n\n"
           "BuildingTestMPlex options\n\n"
           " **Specify which building routine you would like to run\n"
           "  --build-ce               run clone engine combinatorial building test (def: %s)\n"
@@ -563,7 +555,6 @@ int main(int argc, const char* argv[]) {
           "\n"
           " **Seeding options\n"
           "  --seed-input     <str>   which seed collecion used for building (def: %s)\n"
-          "  --cf-seeding             enable conformal fit over seeds (def: %s)\n"
           "\n"
           " **Duplicate removal options\n"
           "  --remove-dup            run the iteration's duplicate cleaner on the built tracks, using both hit and\n"
@@ -692,15 +683,11 @@ int main(int argc, const char* argv[]) {
           Config::numSeedsPerTask,
           Config::numHitsPerTask,
 
-          b2a(g_run_fit_std),
-          b2a(Config::cf_fitting),
-
           b2a(g_run_build_default || g_run_build_ce),
           b2a(g_run_build_mimi),
           b2a(Config::mimiUseV2p2),
 
           getOpt(Config::seedInput, g_seed_opts).c_str(),
-          b2a(Config::cf_seeding),
 
           b2a(Config::removeDuplicates && Config::useHitsForDuplicates),
           b2a(Config::removeDuplicates && !Config::useHitsForDuplicates),
@@ -859,11 +846,6 @@ int main(int argc, const char* argv[]) {
     } else if (*i == "--hits-per-task") {
       next_arg_or_die(mArgs, i);
       Config::numHitsPerTask = atoi(i->c_str());
-    } else if (*i == "--fit-std") {
-      g_run_build_default = false;
-      g_run_fit_std = true;
-    } else if (*i == "--cf-fitting") {
-      Config::cf_fitting = true;
     } else if (*i == "--build-ce") {
       g_run_build_default = false;
       g_run_build_ce = true;
@@ -880,8 +862,6 @@ int main(int argc, const char* argv[]) {
     } else if (*i == "--seed-input") {
       next_arg_or_die(mArgs, i);
       setOpt(*i, Config::seedInput, g_seed_opts, "seed input collection");
-    } else if (*i == "--cf-seeding") {
-      Config::cf_seeding = true;
     } else if (*i == "--use-phiq-arr") {
 #ifdef CONFIG_PhiQArrays
       Config::usePhiQArrays = true;

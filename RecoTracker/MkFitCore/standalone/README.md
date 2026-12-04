@@ -223,11 +223,9 @@ There are some sections of code that are not in use anymore and/or are not regul
 - seedtest[.h,.cc] : SMatrix seeding
 - buildtest[.h,.cc] : SMatrix building
 - fittest[.h,.cc] : SMatrix fitting
-- ConformalUtils[.h,.cc] : SMatrix conformal fitter for seeding/fitting
 - (possibly) Propagation[.h,.cc] : currently in use by the currently defunct Simulation[.h,.cc]. In reality, will probably move simulation code to MPlex format, which will deprecate this code.
 - KalmanUtils[.h,.cc] : SMatrix Kalman Update
 - mkFit/seedtestMPlex[.h,.cc] and all code in MkBuilder[.h,.cc] related to finding seeds with our own algorithm
-- mkFit/ConformalUtils[.h,.cc] : used by the seeding, although could be revived for fitting
 - mtorture test/ code 
 
 ## Section 8: Other helpful README's in the repository
