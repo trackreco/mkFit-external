@@ -256,12 +256,14 @@ namespace mkfit {
         dprintf("afterCF seedID: %1u \n", seedID.constAt(n, 0, 0));
         // do a dumb copy out
         TrackState updatedState;
+        SMatrixSym66 errCCS;
         for (int i = 0; i < 6; i++) {
           updatedState.parameters[i] = outPar.constAt(n, i, 0);
-          for (int j = 0; j < 6; j++) {
-            updatedState.errors[i][j] = outErr.constAt(n, i, j);
+          for (int j = 0; j <= i; j++) {
+            errCCS.At(i, j) = outErr.constAt(n, i, j);
           }
         }
+        updatedState.setErrorsFromCCS(errCCS);
 
         dcall(print("CCS", updatedState));
         updatedState.convertFromCCSToCartesian();

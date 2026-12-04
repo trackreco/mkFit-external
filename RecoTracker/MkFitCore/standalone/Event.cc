@@ -14,12 +14,36 @@
 namespace {
   std::unique_ptr<mkfit::Validation> dummyValidation(mkfit::Validation::make_validation("dummy", nullptr));
 
-  // The data files hold CCS track errors; mkFit's tracks hold curvilinear ones (see TrackState). The CCS parameters
-  // are kept.
-  void errors_from_ccs_to_curvilinear(mkfit::TrackState &st) { st.convertErrorsFromCCSToCurvilinear(); }
-  void errors_from_ccs_to_curvilinear(mkfit::TrackVec &tv) {
-    for (auto &t : tv)
-      errors_from_ccs_to_curvilinear(t.state_nc());
+  // Data files before format version 10 hold the tracks with a CCS covariance (x, y, z, 1/pT, phi, theta) in a 6x6:
+  // TrackState as it was then, and Track's record with it. The members after the state are those of TrackBase,
+  // unchanged; the hits' std::vector of Track is not read (the hits follow the records). openRead() checks the
+  // record size against the file's.
+  struct TrackStateV9 {
+    mkfit::SVector6 parameters;
+    mkfit::SMatrixSym66 errors;
+    short charge;
+    bool valid;
+  };
+
+  struct TrackRecordV9 {
+    TrackStateV9 state;
+    float chi2;
+    float score;
+    short lastHitIdx;
+    short nFoundHits;
+    mkfit::Track::Status status;
+    int label;
+    alignas(8) unsigned char hits_vector[sizeof(std::vector<mkfit::HitOnTrack>)];
+  };
+
+  // The CCS parameters are kept; the errors are converted to curvilinear.
+  mkfit::TrackState state_from_v9(const TrackStateV9 &o) {
+    mkfit::TrackState s;
+    s.parameters = o.parameters;
+    s.charge = o.charge;
+    s.valid = o.valid;
+    s.setErrorsFromCCS(o.errors);
+    return s;
   }
 }  // namespace
 
@@ -239,17 +263,23 @@ namespace mkfit {
 
     data_file.advancePosToNextEvent(fp);
 
-    int nt = read_tracks(fp, simTracks_);
+    const int version = data_file.f_header.f_format_version;
+
+    int nt = read_tracks(fp, simTracks_, false, version);
     Config::nTracks = nt;
-    errors_from_ccs_to_curvilinear(simTracks_);
 
     if (data_file.hasSimTrackStates()) {
       int nts;
       fread(&nts, sizeof(int), 1, fp);
       simTrackStates_.resize(nts);
-      fread(&simTrackStates_[0], sizeof(TrackState), nts, fp);
-      for (auto &st : simTrackStates_)
-        errors_from_ccs_to_curvilinear(st);
+      if (version >= 10) {
+        fread(&simTrackStates_[0], sizeof(TrackState), nts, fp);
+      } else {
+        std::vector<TrackStateV9> sts(nts);
+        fread(sts.data(), sizeof(TrackStateV9), nts, fp);
+        for (int i = 0; i < nts; ++i)
+          simTrackStates_[i] = state_from_v9(sts[i]);
+      }
     }
 
     // Genuinely optional on the read side, unlike simTrackStates_ above: without
@@ -293,9 +323,8 @@ namespace mkfit {
     fread(&simHitsInfo_[0], sizeof(MCHitInfo), nm, fp);
 
     if (data_file.hasSeeds()) {
-      int ns = read_tracks(fp, seedTracks_, Config::seedInput != cmsswSeeds);
+      int ns = read_tracks(fp, seedTracks_, Config::seedInput != cmsswSeeds, version);
       (void)ns;
-      errors_from_ccs_to_curvilinear(seedTracks_);
 
 #ifdef DUMP_SEEDS
       printf("Read %i seedtracks (neg value means actual reading was skipped)\n", ns);
@@ -333,9 +362,8 @@ namespace mkfit {
 
     int nert = -99999;
     if (data_file.hasCmsswTracks()) {
-      nert = read_tracks(fp, cmsswTracks_, !Config::readCmsswTracks);
+      nert = read_tracks(fp, cmsswTracks_, !Config::readCmsswTracks, version);
       (void)nert;
-      errors_from_ccs_to_curvilinear(cmsswTracks_);
     }
 
     /*
@@ -490,7 +518,7 @@ namespace mkfit {
     return data_size;
   }
 
-  int Event::read_tracks(FILE *fp, TrackVec &tracks, bool skip_reading) {
+  int Event::read_tracks(FILE *fp, TrackVec &tracks, bool skip_reading, int format_version) {
     // Returns number of read tracks (negative if actual reading was skipped).
 
     int n_tracks, data_size;
@@ -500,7 +528,7 @@ namespace mkfit {
     if (skip_reading) {
       fseek(fp, data_size - 2 * sizeof(int), SEEK_CUR);  // -2 because data_size counts itself and n_tracks too
       n_tracks = -n_tracks;
-    } else {
+    } else if (format_version >= 10) {
       tracks.resize(n_tracks);
 
       fread(tracks.data(), sizeof(Track), n_tracks, fp);
@@ -510,6 +538,23 @@ namespace mkfit {
         memset((void *)&hot_vec, 0, sizeof(hot_vec));
         hot_vec.resize(tracks[i].nTotalHits());
         fread(hot_vec.data(), sizeof(HitOnTrack), tracks[i].nTotalHits(), fp);
+      }
+    } else {
+      // CCS errors: the record of format 9 and before, converted.
+      std::vector<TrackRecordV9> recs(n_tracks);
+      fread(recs.data(), sizeof(TrackRecordV9), n_tracks, fp);
+
+      tracks.resize(n_tracks);
+      for (int i = 0; i < n_tracks; ++i) {
+        const TrackRecordV9 &r = recs[i];
+        Track &t = tracks[i];
+        t.setState(state_from_v9(r.state));
+        t.setChi2(r.chi2);
+        t.setScore(r.score);
+        t.setLabel(r.label);
+        t.setStatus(r.status);
+        t.resizeHits(r.lastHitIdx + 1, r.nFoundHits);
+        fread(t.beginHitsOnTrack_nc(), sizeof(HitOnTrack), r.lastHitIdx + 1, fp);
       }
     }
 
@@ -1227,15 +1272,13 @@ namespace mkfit {
 
   int DataFile::openRead(const std::string &fname, int expected_n_layers,
                          const std::string &expected_geom_version) {
-    constexpr int min_ver = 7;  // v7/v8 files stay readable; they simply carry
-    constexpr int max_ver = 9;  // no geometry stamp, so none is compared.
+    constexpr int min_ver = 7;  // v7 and v8 files have no geometry stamp, so none is compared
+    constexpr int max_ver = 10;
 
     f_fp = fopen(fname.c_str(), "r");
     assert(f_fp != 0 && "Opening of input file failed.");
 
-    // Magic and version are the first two ints of the file so that the rest can
-    // be read knowing what it is. Read those two alone, decide, then read the
-    // header for THAT version.
+    // Magic and version come first: read and check them, then read the header of that version.
     int magic = 0, version = 0;
     fread(&magic, sizeof(int), 1, f_fp);
     fread(&version, sizeof(int), 1, f_fp);
@@ -1261,11 +1304,14 @@ namespace mkfit {
     f_data_start = hdr_size;
     f_pos = f_data_start;
 
-    if (f_header.f_sizeof_track != sizeof(Track)) {
+    // Before version 10 a track on file has CCS errors (TrackRecordV9), which read_tracks() converts.
+    const int sizeof_track = version >= 10 ? (int)sizeof(Track) : (int)sizeof(TrackRecordV9);
+    if (f_header.f_sizeof_track != sizeof_track) {
       fprintf(stderr,
-              "sizeof(Track) on file (%d) different from current value (%d).\n",
+              "sizeof(Track) on file (%d) different from the one for format version %d (%d).\n",
               f_header.f_sizeof_track,
-              (int)sizeof(Track));
+              version,
+              sizeof_track);
       exit(1);
     }
     if (f_header.f_sizeof_hit != sizeof(Hit)) {
