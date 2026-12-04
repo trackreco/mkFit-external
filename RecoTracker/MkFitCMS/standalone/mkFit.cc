@@ -163,8 +163,6 @@ namespace {
 
   bool g_run_build_default = true;
   bool g_run_build_cmssw = false;
-  bool g_run_build_bh = false;
-  bool g_run_build_std = false;
   bool g_run_build_ce = false;
   bool g_run_build_mimi = false;
 
@@ -267,7 +265,7 @@ void test_standard() {
     }
   }
 
-  constexpr int NT = 5;
+  constexpr int NT = 3;
   double t_sum[NT] = {0};
   double t_skip[NT] = {0};
   std::vector<double> t_sum_iter(Config::nItersCMSSW, 0.0);
@@ -367,12 +365,10 @@ void test_standard() {
             int maxLayer_thisthread = 0;
             for (int b = 0; b < Config::finderReportBestOutOfN; ++b) {
               t_cur[0] = 0;  // t_cur[0] = (g_run_fit_std) ? runFittingTestPlex(ev, plex_tracks) : 0;
-              t_cur[1] = (g_run_build_bh) ? runBuildingTestPlexBestHit(ev, eoh, mkb) : 0;
-              t_cur[2] = (g_run_build_default || g_run_build_std) ? runBuildingTestPlexStandard(ev, eoh, mkb) : 0;
-              t_cur[3] = (g_run_build_default || g_run_build_ce) ? runBuildingTestPlexCloneEngine(ev, eoh, mkb) : 0;
+              t_cur[1] = (g_run_build_default || g_run_build_ce) ? runBuildingTestPlexCloneEngine(ev, eoh, mkb) : 0;
               if (g_run_build_mimi)
                 t_cur_iter = runBtpCe_MultiIter(ev, eoh, mkb, Config::nItersCMSSW);
-              t_cur[4] = (g_run_build_mimi) ? t_cur_iter[Config::nItersCMSSW] : 0;
+              t_cur[2] = (g_run_build_mimi) ? t_cur_iter[Config::nItersCMSSW] : 0;
               if (g_run_build_cmssw)
                 runBuildingTestPlexDumbCMSSW(ev, eoh, mkb);
               if (g_run_build_ce || g_run_build_mimi) {
@@ -404,12 +400,7 @@ void test_standard() {
             }
             if (!Config::silent) {
               std::lock_guard<std::mutex> printlock(Event::printmutex);
-              printf("Matriplex fit = %.5f  --- Build  BHMX = %.5f  STDMX = %.5f  CEMX = %.5f  MIMI = %.5f\n",
-                     t_best[0],
-                     t_best[1],
-                     t_best[2],
-                     t_best[3],
-                     t_best[4]);
+              printf("Matriplex fit = %.5f  --- Build  CEMX = %.5f  MIMI = %.5f\n", t_best[0], t_best[1], t_best[2]);
             }
 
             {
@@ -441,18 +432,8 @@ void test_standard() {
   printf("=== TOTAL for %d events\n", Config::nEvents);
   printf("================================================================\n");
 
-  printf("Total Matriplex fit = %.5f  --- Build  BHMX = %.5f  STDMX = %.5f  CEMX = %.5f  MIMI = %.5f\n",
-         t_sum[0],
-         t_sum[1],
-         t_sum[2],
-         t_sum[3],
-         t_sum[4]);
-  printf("Total event > 1 fit = %.5f  --- Build  BHMX = %.5f  STDMX = %.5f  CEMX = %.5f  MIMI = %.5f\n",
-         t_skip[0],
-         t_skip[1],
-         t_skip[2],
-         t_skip[3],
-         t_skip[4]);
+  printf("Total Matriplex fit = %.5f  --- Build  CEMX = %.5f  MIMI = %.5f\n", t_sum[0], t_sum[1], t_sum[2]);
+  printf("Total event > 1 fit = %.5f  --- Build  CEMX = %.5f  MIMI = %.5f\n", t_skip[0], t_skip[1], t_skip[2]);
   printf("Total event loop time %.5f simtracks %d seedtracks %d builtcands %d maxhits %d on lay %d\n",
          time,
          simtrackstot.load(),
@@ -526,6 +507,9 @@ int main(int argc, const char* argv[]) {
 
   assert(sizeof(Track::Status) == 4 &&
          "To make sure this is true for icc and gcc<6 when mixing bools/ints in bitfields.");
+
+  // The standalone removes duplicates by default, as CMSSW does (MkFitProducer's removeDuplicates).
+  Config::removeDuplicates = true;
 
   // init enum maps
   init_seed_opts();
@@ -612,8 +596,6 @@ int main(int argc, const char* argv[]) {
           "BuildingTestMPlex options\n\n"
           " **Specify which building routine you would like to run\n"
           "  --build-cmssw            run dummy validation of CMSSW tracks with MkBuilder stuff (def: %s)\n"
-          "  --build-bh               run best-hit building test (def: %s)\n"
-          "  --build-std              run standard combinatorial building test (def: %s)\n"
           "  --build-ce               run clone engine combinatorial building test (def: %s)\n"
           "  --build-mimi             run clone engine on multiple-iteration test (def: %s)\n"
           "  --build-mimi-v2p2        run v2p2 on multiple-iteration test for fwd and bkw search (def: %s)\n"
@@ -626,9 +608,10 @@ int main(int argc, const char* argv[]) {
           "  --cf-seeding             enable conformal fit over seeds (def: %s)\n"
           "\n"
           " **Duplicate removal options\n"
-          "  --remove-dup            run duplicate removal after building, using both hit and kinematic criteria (def: "
-          "%s)\n"
-          "  --remove-dup-no-hit     run duplicate removal after building, using kinematic criteria only (def: %s)\n"
+          "  --remove-dup            run the iteration's duplicate cleaner on the built tracks, using both hit and\n"
+          "                           kinematic criteria (def: %s)\n"
+          "  --remove-dup-no-hit     run the iteration's duplicate cleaner, using kinematic criteria only (def: %s)\n"
+          "  --no-remove-dup         do not run the duplicate cleaner (def: %s)\n"
           "\n"
           " **Dead module (strip) option\n"
           "  --use-dead-modules          run duplicate removal after building, using both hit and kinematic criteria "
@@ -817,8 +800,6 @@ int main(int argc, const char* argv[]) {
           b2a(Config::fit_val),
 
           b2a(g_run_build_cmssw),
-          b2a(g_run_build_bh),
-          b2a(g_run_build_default || g_run_build_std),
           b2a(g_run_build_default || g_run_build_ce),
           b2a(g_run_build_mimi),
           b2a(Config::mimiUseV2p2),
@@ -829,6 +810,7 @@ int main(int argc, const char* argv[]) {
 
           b2a(Config::removeDuplicates && Config::useHitsForDuplicates),
           b2a(Config::removeDuplicates && !Config::useHitsForDuplicates),
+          b2a(!Config::removeDuplicates),
 
           b2a(Config::useDeadModules),
 
@@ -1028,12 +1010,6 @@ int main(int argc, const char* argv[]) {
     } else if (*i == "--build-cmssw") {
       g_run_build_default = false;
       g_run_build_cmssw = true;
-    } else if (*i == "--build-bh") {
-      g_run_build_default = false;
-      g_run_build_bh = true;
-    } else if (*i == "--build-std") {
-      g_run_build_default = false;
-      g_run_build_std = true;
     } else if (*i == "--build-ce") {
       g_run_build_default = false;
       g_run_build_ce = true;
@@ -1067,6 +1043,8 @@ int main(int argc, const char* argv[]) {
     } else if (*i == "--remove-dup-no-hit") {
       Config::removeDuplicates = true;
       Config::useHitsForDuplicates = false;
+    } else if (*i == "--no-remove-dup") {
+      Config::removeDuplicates = false;
     } else if (*i == "--use-dead-modules") {
       Config::useDeadModules = true;
     } else if (*i == "--backward-fit") {

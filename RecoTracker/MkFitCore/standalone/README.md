@@ -591,7 +591,6 @@ This can be overcome by loading ```gdb``` over CVMFS: ```source /cvmfs/cms.cern.
 [Glossary of acronyms from CMS](https://twiki.cern.ch/twiki/bin/view/CMSPublic/WorkBookGlossary)
 
 - AVX: Advanced Vector Extensions [flavors of AVX: AVX, AVX2, AVX512]
-- BH: Best Hit (building routine that selects only the best hit per layer when performing track building)
 - BkFit: (B)ac(k)wards Fit, i.e. perform a KF fit backwards from the last layer on the track to the first layer / PCA
 - BS: Beamspot (i.e. the luminous region of interactions)
 - CCC: Charge Cluster Cut, used to remove hits that come from out-of-time pileup
@@ -599,13 +598,13 @@ This can be overcome by loading ```gdb``` over CVMFS: ```source /cvmfs/cms.cern.
 - CMS: Compact Muon Solenoid
 - CMSSW: CMS Software
 - CMSSWVal: CMSSWTrack Validation, use cmssw tracks as reference set of tracks for association
-- FV: Full Vector (building routine that uses a clever way of filling Matriplexes of tracks during track building to boost vectorization, current status: deprecated)
 - GH: GitHub
 - GPU: Graphical Processing Unit
 - GUI: Graphical User Interface
 - KF: Kalman Filter
 - KNL: Knights Landing
 - MEIF: Multiple-Events-In-Flight (method for splitting events into different tasks)
+- MIMI: building test that runs the iterations of the configuration one after the other, as CMSSW does (```--build-mimi```: the clone engine; with ```--build-mimi-v2p2```: MkFinderV2p2)
 - mkFit: (m)atriplex (k)alman filter (Fit)
 - MP: Multi-Processing
 - MTV: MultiTrackValidator
@@ -617,7 +616,6 @@ This can be overcome by loading ```gdb``` over CVMFS: ```source /cvmfs/cms.cern.
 - SKL-SP: Skylake Scalable Performance
 - SNB: Sandy Bridge
 - SSE: Streaming SIMD Extensions
-- STD: Standard (building routine, like Clone Engine, but performs KF update before hits are saved to a track)
 - TBB: (Intel) Threaded Building Blocks, open source library from Intel to perform tasks in a multithreaded environment
 - TH: Threads
 - VU: (loosely) Vector Units

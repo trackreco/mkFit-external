@@ -100,194 +100,6 @@ namespace mkfit {
   }
 
   //==============================================================================
-  // runBuildTestPlexBestHit
-  //==============================================================================
-
-  double runBuildingTestPlexBestHit(Event &ev, const EventOfHits &eoh, MkBuilder &builder) {
-    const IterationConfig &itconf = Config::ItrInfo[0];
-
-    const bool validation_on = (Config::sim_val || Config::quality_val);
-
-    TrackVec seeds1;
-    if (validation_on) {
-      unsigned int algorithms[] = {4};  //only initialStep
-
-      for (auto const &s : ev.seedTracks_) {
-        //keep seeds form the first iteration for processing
-        if (std::find(algorithms, algorithms + 1, s.algoint()) != algorithms + 1)
-          seeds1.push_back(s);
-      }
-      ev.seedTracks_.swap(seeds1);  //necessary for the validation - PrepareSeeds
-      ev.relabel_bad_seedtracks();  //necessary for the validation - PrepareSeeds
-    }
-
-    IterationMaskIfc mask_ifc;
-
-    // To disable hit-masks, pass nullptr in place of &mask_ifc to MkJob ctor
-    // and optionally comment out ev.fill_hitmask_bool_vectors() call.
-
-    ev.fill_hitmask_bool_vectors(itconf.m_track_algorithm, mask_ifc.m_mask_vector);
-
-    MkJob job({Config::TrkInfo, itconf, eoh, eoh.refBeamSpot(), &mask_ifc});
-
-    builder.begin_event(&job, &ev, __func__);
-
-    bool seeds_sorted = false;
-    // CCCC builder.PrepareSeeds();
-
-    // EventOfCandidates event_of_cands;
-    builder.find_tracks_load_seeds_BH(ev.seedTracks_, seeds_sorted);
-
-#ifdef USE_VTUNE_PAUSE
-    __SSC_MARK(0x111);  // use this to resume Intel SDE at the same point
-    __itt_resume();
-#endif
-
-    double time = dtime();
-
-    builder.findTracksBestHit();
-
-    time = dtime() - time;
-
-#ifdef USE_VTUNE_PAUSE
-    __itt_pause();
-    __SSC_MARK(0x222);  // use this to pause Intel SDE at the same point
-#endif
-
-    // Hack, get the tracks out.
-    ev.candidateTracks_ = builder.ref_tracks();
-
-    // For best hit, the candidateTracks_ vector is the direct input to the backward fit so only need to do clean_duplicates once
-    if (Config::quality_val || Config::sim_val || Config::cmssw_val) {
-      //Mark tracks as duplicates; if within CMSSW, remove duplicate tracks before backward fit
-      // CCCC if (Config::removeDuplicates) {
-      // CCCC   StdSeq::clean_duplicates(ev.candidateTracks_);
-      // CCCC }
-    }
-
-    job.switch_to_backward();
-
-    // now do backwards fit... do we want to time this section?
-    if (Config::backwardFit) {
-      builder.backwardFitBH();
-      ev.fitTracks_ = builder.ref_tracks();
-    }
-
-    if (Config::quality_val) {
-      StdSeq::Quality qval;
-      qval.quality_val(&ev);
-    } else if (Config::sim_val || Config::cmssw_val) {
-      StdSeq::root_val(&ev);
-    }
-
-    builder.end_event();
-
-    // ev.print_tracks(ev.candidateTracks_, true);
-
-    if (validation_on) {
-      ev.seedTracks_.swap(seeds1);
-    }
-
-    return time;
-  }
-
-  //==============================================================================
-  // runBuildTestPlex Combinatorial: Standard
-  //==============================================================================
-
-  double runBuildingTestPlexStandard(Event &ev, const EventOfHits &eoh, MkBuilder &builder) {
-    const IterationConfig &itconf = Config::ItrInfo[0];
-
-    const bool validation_on = (Config::sim_val || Config::quality_val);
-
-    TrackVec seeds1;
-    if (validation_on) {
-      unsigned int algorithms[] = {4};  //only initialStep
-
-      for (auto const &s : ev.seedTracks_) {
-        //keep seeds form the first iteration for processing
-        if (std::find(algorithms, algorithms + 1, s.algoint()) != algorithms + 1)
-          seeds1.push_back(s);
-      }
-      ev.seedTracks_.swap(seeds1);  //necessary for the validation - PrepareSeeds
-      ev.relabel_bad_seedtracks();  //necessary for the validation - PrepareSeeds
-    }
-
-    IterationMaskIfc mask_ifc;
-
-    // To disable hit-masks, pass nullptr in place of &mask_ifc to MkJob ctor
-    // and optionally comment out ev.fill_hitmask_bool_vectors() call.
-
-    ev.fill_hitmask_bool_vectors(itconf.m_track_algorithm, mask_ifc.m_mask_vector);
-
-    MkJob job({Config::TrkInfo, itconf, eoh, eoh.refBeamSpot(), &mask_ifc});
-
-    builder.begin_event(&job, &ev, __func__);
-
-    bool seeds_sorted = false;
-    // CCCC builder.PrepareSeeds();
-    ev.setCurrentSeedTracks(ev.seedTracks_);
-
-    builder.find_tracks_load_seeds(ev.seedTracks_, seeds_sorted);
-
-#ifdef USE_VTUNE_PAUSE
-    __SSC_MARK(0x111);  // use this to resume Intel SDE at the same point
-    __itt_resume();
-#endif
-
-    double time = dtime();
-
-    builder.findTracksStandard();
-
-    time = dtime() - time;
-
-#ifdef USE_VTUNE_PAUSE
-    __itt_pause();
-    __SSC_MARK(0x222);  // use this to pause Intel SDE at the same point
-#endif
-
-    check_nan_n_silly_candidates(ev);
-
-    // first store candidate tracks
-    ev.candidateTracks_.clear();
-    builder.export_best_comb_cands(ev.candidateTracks_);
-
-    job.switch_to_backward();
-
-    // now do backwards fit... do we want to time this section?
-    if (Config::backwardFit) {
-      // Using the TrackVec version until we home in on THE backward fit etc.
-      // builder.backwardFit();
-      builder.select_best_comb_cands();
-      builder.backwardFitBH();
-      ev.fitTracks_ = builder.ref_tracks();
-
-      check_nan_n_silly_bkfit(ev);
-    }
-
-    // CCCC StdSeq::handle_duplicates(&ev);
-
-    if (Config::quality_val) {
-      StdSeq::Quality qval;
-      qval.quality_val(&ev);
-    } else if (Config::sim_val || Config::cmssw_val) {
-      StdSeq::root_val(&ev);
-    }
-
-    ev.resetCurrentSeedTracks();
-
-    builder.end_event();
-
-    // ev.print_tracks(ev.candidateTracks_, true);
-
-    if (validation_on) {
-      ev.seedTracks_.swap(seeds1);
-    }
-
-    return time;
-  }
-
-  //==============================================================================
   // runBuildTestPlex Combinatorial: CloneEngine
   //==============================================================================
 
@@ -348,7 +160,7 @@ namespace mkfit {
 
     check_nan_n_silly_candidates(ev);
 
-    // first store candidate tracks - needed for BH backward fit and root_validation
+    // first store candidate tracks - needed for quality_val and root_validation
     ev.candidateTracks_.clear();
     builder.export_best_comb_cands(ev.candidateTracks_);
 
@@ -356,22 +168,51 @@ namespace mkfit {
 
     // now do backwards fit... do we want to time this section?
     if (Config::backwardFit) {
-      // a) TrackVec version:
-      builder.select_best_comb_cands();
-      builder.backwardFitBH();
-      ev.fitTracks_ = builder.ref_tracks();
+      // The filters, the backward fit and the backward search run on the comb candidates, as in CMSSW
+      // (runFunctions.cc) and runBtpCe_MultiIter().
+      const bool do_backward_search = Config::backwardSearch && itconf.m_backward_search;
 
-      // b) Version that runs on CombCand / TrackCand
-      // builder.backwardFit();
-      // builder.quality_store_tracks(ev.fitTracks_);
+      // Pre backward-fit filtering, on the candidates exported above; always at least the nan_n_silly filter.
+      filter_candidates_func pre_filter;
+      if (itconf.m_pre_bkfit_filter)
+        pre_filter = [&](const TrackCand &tc, const MkJob &jb) -> bool {
+          return itconf.m_pre_bkfit_filter(tc, jb) && StdSeq::qfilter_nan_n_silly<TrackCand>(tc, jb);
+        };
+      else
+        pre_filter = StdSeq::qfilter_nan_n_silly<TrackCand>;
+      builder.filter_comb_cands(pre_filter, true);
 
-      check_nan_n_silly_bkfit(ev);
+      // Remove the seed hits so that the backward search starts before the seeding region.
+      if (do_backward_search)
+        builder.compactifyHitStorageForBestCand(itconf.m_backward_drop_seed_hits, itconf.m_backward_fit_min_hits);
 
-      if (itconf.m_backward_search) {
+      builder.backwardFit();
+
+      if (do_backward_search) {
         builder.beginBkwSearch();
         (builder.*FindTracks)(SteeringParams::IT_BkwSearch);
-        builder.endBkwSearch();
       }
+
+      // Post backward-fit filtering; always at least the nan_n_silly filter. After the backward search it also
+      // repacks the candidates' hits (CombCandidate::repackCandPostBkwSearch()), which the export needs.
+      filter_candidates_func post_filter;
+      if (itconf.m_post_bkfit_filter)
+        post_filter = [&](const TrackCand &tc, const MkJob &jb) -> bool {
+          return itconf.m_post_bkfit_filter(tc, jb) && StdSeq::qfilter_nan_n_silly<TrackCand>(tc, jb);
+        };
+      else
+        post_filter = StdSeq::qfilter_nan_n_silly<TrackCand>;
+      builder.filter_comb_cands(post_filter, true);
+
+      if (do_backward_search)
+        builder.endBkwSearch();
+
+      builder.select_best_comb_cands(true);  // true: clear m_tracks
+      if (Config::removeDuplicates && itconf.m_duplicate_cleaner)
+        itconf.m_duplicate_cleaner(builder.ref_tracks_nc(), itconf, Config::TrkInfo, eoh.refBeamSpot());
+      ev.fitTracks_ = builder.ref_tracks();
+
+      check_nan_n_silly_bkfit(ev);
     }
 
     // CCCC StdSeq::handle_duplicates(&ev);
@@ -525,7 +366,7 @@ namespace mkfit {
 
       {
         builder.export_tracks(tmp_tvec);
-        if (itconf.m_duplicate_cleaner)
+        if (Config::removeDuplicates && itconf.m_duplicate_cleaner)
           itconf.m_duplicate_cleaner(builder.ref_tracks_nc(), itconf, Config::TrkInfo, eoh.refBeamSpot());
         ev.candidateTracks_.reserve(ev.candidateTracks_.size() + tmp_tvec.size());
         for (auto &&t : tmp_tvec)
@@ -537,10 +378,6 @@ namespace mkfit {
 
       // now do backwards fit... do we want to time this section?
       if (Config::backwardFit) {
-        // a) TrackVec version:
-        // builder.backwardFitBH();
-
-        // b) Version that runs on CombCand / TrackCand
         const bool do_backward_search = Config::backwardSearch && itconf.m_backward_search;
 
         // We copy seed-hits into Candidates ... now we have to remove them so backward fit stops
@@ -575,7 +412,7 @@ namespace mkfit {
 
         builder.select_best_comb_cands(true);  // true -> clear m_tracks as they were already filled once above
 
-        if (itconf.m_duplicate_cleaner)
+        if (Config::removeDuplicates && itconf.m_duplicate_cleaner)
           itconf.m_duplicate_cleaner(builder.ref_tracks_nc(), itconf, Config::TrkInfo, eoh.refBeamSpot());
 
         builder.export_tracks(ev.fitTracks_);

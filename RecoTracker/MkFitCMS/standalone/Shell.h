@@ -279,7 +279,7 @@ namespace mkfit {
     // path used to ignore -- see ProcessEvent().
     bool m_backward_search = true;
     bool m_bkw_search_v2p2 = false;
-    bool m_remove_duplicates = true;
+    bool m_remove_duplicates = Config::removeDuplicates;
 
     using map_t = std::map<int, Track *>;
     using map_i = map_t::iterator;
