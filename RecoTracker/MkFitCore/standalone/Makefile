@@ -78,7 +78,6 @@ endif
 clean-local:
 	-rm -f ${TGTS} *.d *.o *.om *.so
 	-rm -f ${ROOTDF_DICT_CC} auto-matriplex main.dSYM
-	-rm -f plotting/*.so plotting/*.d plotting/*.pcm
 
 clean: clean-local
 

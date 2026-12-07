@@ -64,7 +64,6 @@ endif
 clean-local:
 	-rm -f ${TGTS} *.d *.o *.om *.so *.pcm ${ROOTOUT}
 	-rm -rf main.dSYM
-	-rm -rf plotting/*.so plotting/*.d plotting/*.pcm
 
 clean: clean-local
 

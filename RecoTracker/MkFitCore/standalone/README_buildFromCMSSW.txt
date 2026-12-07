@@ -12,7 +12,7 @@ git checkout  # enter detached-head state
 unset INTEL_LICENSE_FILE
 
 # To build with gcc:
-source ./RecoTracker/MkFitCore/standalone/xeon_scripts/init-env.sh
+source ./RecoTracker/MkFitCore/standalone/init-env.sh
 make -j 16 AVX_512:=1 WITH_ROOT=1
 
 # To build with icpx, do this instead (note, WITH_ROOT doesn't work yet):
