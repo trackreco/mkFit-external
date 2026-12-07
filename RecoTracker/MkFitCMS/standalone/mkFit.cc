@@ -18,7 +18,6 @@
 #include "RecoTracker/MkFitCore/standalone/Event.h"
 
 #ifdef MKFIT_WITH_ROOT
-#include "RecoTracker/MkFitCore/standalone/Validation.h"
 #include "RecoTracker/MkFitCore/standalone/RntDumper/RntDumper.h"
 
 #include "TROOT.h"
@@ -41,7 +40,6 @@
 #include <functional>
 #include <limits>
 #include <list>
-#include <sstream>
 #include <memory>
 
 using namespace mkfit;
@@ -162,7 +160,6 @@ namespace {
   bool g_run_fit_std = false;
 
   bool g_run_build_default = true;
-  bool g_run_build_cmssw = false;
   bool g_run_build_ce = false;
   bool g_run_build_mimi = false;
 
@@ -176,24 +173,6 @@ namespace {
     g_seed_opts["sim"] = {simSeeds, "Use simtracks for seeds"};
     g_seed_opts["cmssw"] = {cmsswSeeds, "Use external CMSSW seeds"};
     g_seed_opts["find"] = {findSeeds, "Use mplex seed finder for seeds"};
-  }
-
-  cleanOptsMap g_clean_opts;
-  void init_clean_opts() {
-    g_clean_opts["none"] = {noCleaning, "No cleaning applied to external CMSSW seeds"};
-    g_clean_opts["n2"] = {cleanSeedsN2, "Apply N^2 cleaning by Mario to external CMSSW seeds"};
-    g_clean_opts["pure"] = {
-        cleanSeedsPure,
-        "Only use external CMSSW seeds that have produced a CMSSW track \n    must enable: --read-cmssw-tracks"};
-    g_clean_opts["badlabel"] = {cleanSeedsBadLabel, "Remove seeds with label()<0 in external CMSSW seeds"};
-  }
-
-  matchOptsMap g_match_opts;
-  void init_match_opts() {
-    g_match_opts["trkparam"] = {trkParamBased,
-                                "Use track parameter-based matching for validating against CMSSW tracks"};
-    g_match_opts["hits"] = {hitBased, "Use hit-based matching for validating against CMSSW tracks"};
-    g_match_opts["label"] = {labelBased, "Only allowed with pure seeds: stricter hit-based matching"};
   }
 
   const char* b2a(bool b) { return b ? "true" : "false"; }
@@ -279,23 +258,15 @@ void test_standard() {
   MkBuilder::populate();
 
   std::vector<std::unique_ptr<Event>> evs(Config::numThreadsEvents);
-  std::vector<std::unique_ptr<Validation>> vals(Config::numThreadsEvents);
   std::vector<std::unique_ptr<MkBuilder>> mkbs(Config::numThreadsEvents);
   std::vector<std::shared_ptr<EventOfHits>> eohs(Config::numThreadsEvents);
   std::vector<std::shared_ptr<FILE>> fps;
   fps.reserve(Config::numThreadsEvents);
 
-  const std::string valfile("valtree");
-
   for (int i = 0; i < Config::numThreadsEvents; ++i) {
-    std::ostringstream serial;
-    if (Config::numThreadsEvents > 1) {
-      serial << "_" << i;
-    }
-    vals[i].reset(Validation::make_validation(valfile + serial.str() + ".root", &Config::TrkInfo));
     mkbs[i] = MkBuilder::make_builder(Config::silent);
     eohs[i].reset(new EventOfHits(Config::TrkInfo));
-    evs[i].reset(new Event(*vals[i], 0, Config::TrkInfo.n_layers()));
+    evs[i].reset(new Event(0, Config::TrkInfo.n_layers()));
     if (g_operation == "read") {
       fps.emplace_back(fopen(g_input_file.c_str(), "r"), [](FILE* fp) {
         if (fp)
@@ -369,8 +340,6 @@ void test_standard() {
               if (g_run_build_mimi)
                 t_cur_iter = runBtpCe_MultiIter(ev, eoh, mkb, Config::nItersCMSSW);
               t_cur[2] = (g_run_build_mimi) ? t_cur_iter[Config::nItersCMSSW] : 0;
-              if (g_run_build_cmssw)
-                runBuildingTestPlexDumbCMSSW(ev, eoh, mkb);
               if (g_run_build_ce || g_run_build_mimi) {
                 ncands_thisthread = mkb.total_cands();
                 auto const& ln = mkb.max_hits_layer(eoh);
@@ -461,11 +430,6 @@ void test_standard() {
   if (g_operation == "read") {
     data_file.close();
   }
-
-  for (auto& val : vals) {
-    val->fillConfigTree();
-    val->saveTTrees();
-  }
 }
 
 //==============================================================================
@@ -513,8 +477,6 @@ int main(int argc, const char* argv[]) {
 
   // init enum maps
   init_seed_opts();
-  init_clean_opts();
-  init_match_opts();
 
   lStr_t mArgs;
   for (int i = 1; i < argc; ++i) {
@@ -564,7 +526,6 @@ int main(int argc, const char* argv[]) {
           "  --output-file            file name for writitng (def: %s)\n"
           "  --read-sim-hit-states    read per-sim-hit truth states if present in the file (def: %s)\n"
           "  --read-cmssw-tracks      read external cmssw reco tracks if available (def: %s)\n"
-          "  --read-simtrack-states   read in simTrackStates for pulls in validation (def: %s)\n"
           "  --num-events     <int>   number of events to run over or simulate (def: %d)\n"
           "                           if using --input-file, must be enabled AFTER on command line\n"
           "  --start-event    <int>   event number to start at when reading from a file (def: %d)\n"
@@ -590,12 +551,10 @@ int main(int argc, const char* argv[]) {
           "  --fit-std                run standard fitting test (def: %s)\n"
           "  --cf-fitting             enable conformal fit before fitting tracks to get initial estimate of track "
           "parameters and errors (def: %s)\n"
-          "  --fit-val                enable ROOT based validation for fittingMPlex  (def: %s)\n"
           "\n----------------------------------------------------------------------------------------------------------"
           "\n\n"
           "BuildingTestMPlex options\n\n"
           " **Specify which building routine you would like to run\n"
-          "  --build-cmssw            run dummy validation of CMSSW tracks with MkBuilder stuff (def: %s)\n"
           "  --build-ce               run clone engine combinatorial building test (def: %s)\n"
           "  --build-mimi             run clone engine on multiple-iteration test (def: %s)\n"
           "  --build-mimi-v2p2        run v2p2 on multiple-iteration test for fwd and bkw search (def: %s)\n"
@@ -604,7 +563,6 @@ int main(int argc, const char* argv[]) {
           "\n"
           " **Seeding options\n"
           "  --seed-input     <str>   which seed collecion used for building (def: %s)\n"
-          "  --seed-cleaning  <str>   which seed cleaning to apply if using cmssw seeds (def: %s)\n"
           "  --cf-seeding             enable conformal fit over seeds (def: %s)\n"
           "\n"
           " **Duplicate removal options\n"
@@ -672,33 +630,6 @@ int main(int argc, const char* argv[]) {
           "  --mtv-like-val           configure validation to emulate CMSSW MultiTrackValidator (MTV) (def: %s)\n"
           "  --mtv-require-seeds      configure validation to emulate MTV but require sim tracks to be matched to "
           "seeds (def: %s)\n"
-          "\n"
-          " **ROOT based options\n"
-          "  --sim-val-for-cmssw      enable ROOT based validation for CMSSW tracks with simtracks as reference [eff, "
-          "FR, DR] (def: %s)\n"
-          "  --sim-val                enable ROOT based validation for seeding, building, and fitting with simtracks "
-          "as reference [eff, FR, DR] (def: %s)\n"
-          "  --cmssw-val              enable ROOT based validation for building and fitting with CMSSW tracks as "
-          "reference [eff, FR, DR] (def: %s)\n"
-          "                             must enable: --geom CMS-phase1 --read-cmssw-tracks\n"
-          "  --cmssw-match-fw  <str>  which cmssw track matching routine to use if validating against CMSSW tracks, "
-          "forward built tracks only (def: %s)\n"
-          "                             must enable: --geom CMS-phase1 --cmssw-val --read-cmssw-tracks\n"
-          "  --cmssw-match-bk  <str>  which cmssw track matching routine to use if validating against CMSSW tracks, "
-          "backward fit tracks only (def: %s)\n"
-          "                             must enable: --geom CMS-phase1 --cmssw-val --read-cmssw-tracks --backward-fit "
-          "--backward-fit-pca\n"
-          "  --inc-shorts             include short reco tracks into FR (def: %s)\n"
-          "  --keep-hit-info          keep vectors of hit idxs and branches in trees (def: %s)\n"
-          "  --try-to-save-sim-info   two options for this flag [related to validation with simtracks as reference "
-          "collection] (def: %s)\n"
-          "                              a) IF (--read-simtrack-states is enabled)\n"
-          "                                    If a sim track is associated to a reco track, but it does not contain "
-          "the last found on the reco track\n"
-          "                                    still save sim track kinematic info from generator position\n"
-          "                              b) ELSE (--read-simtrack-states is NOT enabled)\n"
-          "                                    Save sim track kinematic info from generator position if matched to "
-          "reco track\n"
           "\n----------------------------------------------------------------------------------------------------------"
           "\n\n"
           "Combo spaghetti, that's with cole slaw:\n\n"
@@ -708,45 +639,12 @@ int main(int argc, const char* argv[]) {
           " **Seed combo options\n"
           "  --cmssw-simseeds         use CMS geom with simtracks for seeds\n"
           "                             == --geom CMS-phase1 --seed-input %s\n"
-          "  --cmssw-stdseeds         use CMS geom with CMSSW seeds uncleaned\n"
-          "                             == --geom CMS-phase1 --seed-input %s --seed-cleaning %s\n"
-          "  --cmssw-n2seeds          use CMS geom with CMSSW seeds cleaned with N^2 routine\n"
-          "                             == --geom CMS-phase1 --seed-input %s --seed-cleaning %s\n"
-          "  --cmssw-pureseeds        use CMS geom with pure CMSSW seeds (seeds which produced CMSSW reco tracks), "
-          "enable read of CMSSW tracks\n"
-          "                             == --geom CMS-phase1 --seed-input %s --seed-cleaning %s --read-cmssw-tracks\n"
-          "  --cmssw-goodlabelseeds   use CMS geom with CMSSW seeds with label() >= 0\n"
-          "                             == --geom CMS-phase1 --seed-input %s --seed-cleaning %s\n"
-          "\n"
-          " **CMSSW validation combo options\n"
-          "  --cmssw-val-fhit-bhit    use CMSSW validation with hit based matching (50 percent after seed) for forward "
-          "built tracks\n"
-          "                           use CMSSW validation with hit based matching (50 percent after seed) for "
-          "backward fit tracks\n"
-          "                             == --cmssw-val --read-cmssw-tracks --cmssw-match-fw %s --cmssw-match-bk %s\n"
-          "                             must enable: --backward-fit-pca\n"
-          "  --cmssw-val-fhit-bprm    use CMSSW validation with hit based matching (50 percent after seed) for forward "
-          "built tracks\n"
-          "                           use CMSSW validation with track parameter based matching for backward fit "
-          "tracks\n"
-          "                             == --cmssw-val --read-cmssw-tracks --cmssw-match-fw %s --cmssw-match-bk %s\n"
-          "                             must enable: --backward-fit-pca\n"
-          "  --cmssw-val-fprm-bhit    use CMSSW validation with track parameter based matching for forward built "
-          "tracks\n"
-          "                           use CMSSW validation with hit based matching (50 percent after seed) for "
-          "backward fit tracks\n"
-          "                             == --cmssw-val --read-cmssw-tracks --cmssw-match-fw %s --cmssw-match-bk %s\n"
-          "                             must enable: --backward-fit-pca\n"
-          "  --cmssw-val-fprm-bprm    use CMSSW validation with track parameter based matching for forward built "
-          "tracks\n"
-          "                           use CMSSW validation with track parameter based matching for backward fit "
-          "tracks\n"
-          "                             == --cmssw-val --read-cmssw-tracks --cmssw-match-fw %s --cmssw-match-bk %s\n"
-          "                             must enable: --backward-fit-pca\n"
-          "  --cmssw-val-label        use CMSSW validation with stricter hit based matching for both forward built and "
-          "backward fit tracks, enable read of CMSSW tracks\n"
-          "                             == --cmssw-val --read-cmssw-tracks --cmssw-match-fw %s --cmssw-match-bk %s\n"
-          "                             must enable: --cmssw-pureseeds --backward-fit-pca\n"
+          "  --cmssw-stdseeds         use CMS geom with CMSSW seeds\n"
+          "                             == --geom CMS-phase1 --seed-input %s\n"
+          "  --cmssw-n2seeds, --cmssw-goodlabelseeds\n"
+          "                           the same as --cmssw-stdseeds; the seed cleaning is the iteration's\n"
+          "  --cmssw-pureseeds        use CMS geom with CMSSW seeds and read the CMSSW tracks\n"
+          "                             == --geom CMS-phase1 --seed-input %s --read-cmssw-tracks\n"
           "\n----------------------------------------------------------------------------------------------------------"
           "\n\n"
           "JSON config patcher options:\n\n"
@@ -784,7 +682,6 @@ int main(int argc, const char* argv[]) {
           g_output_file.c_str(),
           b2a(Config::readSimHitStates),
           b2a(Config::readCmsswTracks),
-          b2a(Config::readSimTrackStates),
           Config::nEvents,
           g_start_event,
           Config::nTracks,
@@ -797,15 +694,12 @@ int main(int argc, const char* argv[]) {
 
           b2a(g_run_fit_std),
           b2a(Config::cf_fitting),
-          b2a(Config::fit_val),
 
-          b2a(g_run_build_cmssw),
           b2a(g_run_build_default || g_run_build_ce),
           b2a(g_run_build_mimi),
           b2a(Config::mimiUseV2p2),
 
           getOpt(Config::seedInput, g_seed_opts).c_str(),
-          getOpt(Config::seedCleaning, g_clean_opts).c_str(),
           b2a(Config::cf_seeding),
 
           b2a(Config::removeDuplicates && Config::useHitsForDuplicates),
@@ -848,35 +742,9 @@ int main(int argc, const char* argv[]) {
           b2a(Config::mtvLikeValidation),
           b2a(Config::mtvRequireSeeds),
 
-          b2a(Config::sim_val_for_cmssw),
-          b2a(Config::sim_val),
-          b2a(Config::cmssw_val),
-          getOpt(Config::cmsswMatchingFW, g_match_opts).c_str(),
-          getOpt(Config::cmsswMatchingBK, g_match_opts).c_str(),
-          b2a(Config::inclusiveShorts),
-          b2a(Config::keepHitInfo),
-          b2a(Config::tryToSaveSimInfo),
-
           getOpt(simSeeds, g_seed_opts).c_str(),
           getOpt(cmsswSeeds, g_seed_opts).c_str(),
-          getOpt(noCleaning, g_clean_opts).c_str(),
           getOpt(cmsswSeeds, g_seed_opts).c_str(),
-          getOpt(cleanSeedsN2, g_clean_opts).c_str(),
-          getOpt(cmsswSeeds, g_seed_opts).c_str(),
-          getOpt(cleanSeedsPure, g_clean_opts).c_str(),
-          getOpt(cmsswSeeds, g_seed_opts).c_str(),
-          getOpt(cleanSeedsBadLabel, g_clean_opts).c_str(),
-
-          getOpt(hitBased, g_match_opts).c_str(),
-          getOpt(hitBased, g_match_opts).c_str(),
-          getOpt(hitBased, g_match_opts).c_str(),
-          getOpt(trkParamBased, g_match_opts).c_str(),
-          getOpt(trkParamBased, g_match_opts).c_str(),
-          getOpt(hitBased, g_match_opts).c_str(),
-          getOpt(trkParamBased, g_match_opts).c_str(),
-          getOpt(trkParamBased, g_match_opts).c_str(),
-          getOpt(labelBased, g_match_opts).c_str(),
-          getOpt(labelBased, g_match_opts).c_str(),
 
           b2a(Config::json_verbose),
           b2a(Config::json_save_iters_include_iter_info_preamble),
@@ -895,13 +763,6 @@ int main(int argc, const char* argv[]) {
       listOpts(g_seed_opts);
       printf("\n");
 
-      printf("--seed-cleaning \n");
-      listOpts(g_clean_opts);
-      printf("\n");
-
-      printf("--cmssw-matching \n");
-      listOpts(g_match_opts);
-      printf("\n");
 
       exit(0);
     }  // end of "help" block
@@ -961,8 +822,6 @@ int main(int argc, const char* argv[]) {
       g_operation = "write";
     } else if (*i == "--read-cmssw-tracks") {
       Config::readCmsswTracks = true;
-    } else if (*i == "--read-simtrack-states") {
-      Config::readSimTrackStates = true;
     } else if (*i == "--read-sim-hit-states") {
       Config::readSimHitStates = true;
     } else if (*i == "--num-events") {
@@ -1005,11 +864,6 @@ int main(int argc, const char* argv[]) {
       g_run_fit_std = true;
     } else if (*i == "--cf-fitting") {
       Config::cf_fitting = true;
-    } else if (*i == "--fit-val") {
-      Config::fit_val = true;
-    } else if (*i == "--build-cmssw") {
-      g_run_build_default = false;
-      g_run_build_cmssw = true;
     } else if (*i == "--build-ce") {
       g_run_build_default = false;
       g_run_build_ce = true;
@@ -1026,9 +880,6 @@ int main(int argc, const char* argv[]) {
     } else if (*i == "--seed-input") {
       next_arg_or_die(mArgs, i);
       setOpt(*i, Config::seedInput, g_seed_opts, "seed input collection");
-    } else if (*i == "--seed-cleaning") {
-      next_arg_or_die(mArgs, i);
-      setOpt(*i, Config::seedCleaning, g_clean_opts, "seed cleaning");
     } else if (*i == "--cf-seeding") {
       Config::cf_seeding = true;
     } else if (*i == "--use-phiq-arr") {
@@ -1163,24 +1014,6 @@ int main(int argc, const char* argv[]) {
       Config::cmsSelMinLayers = 0;
       Config::nMinFoundHits = 0;
       Config::mtvRequireSeeds = true;
-    } else if (*i == "--sim-val-for-cmssw") {
-      Config::sim_val_for_cmssw = true;
-    } else if (*i == "--sim-val") {
-      Config::sim_val = true;
-    } else if (*i == "--cmssw-val") {
-      Config::cmssw_val = true;
-    } else if (*i == "--cmssw-match-fw") {
-      next_arg_or_die(mArgs, i);
-      setOpt(*i, Config::cmsswMatchingFW, g_match_opts, "CMSSW validation track matching for forward built tracks");
-    } else if (*i == "--cmssw-match-bk") {
-      next_arg_or_die(mArgs, i);
-      setOpt(*i, Config::cmsswMatchingBK, g_match_opts, "CMSSW validation track matching for backward fit tracks");
-    } else if (*i == "--inc-shorts") {
-      Config::inclusiveShorts = true;
-    } else if (*i == "--keep-hit-info") {
-      Config::keepHitInfo = true;
-    } else if (*i == "--try-to-save-sim-info") {
-      Config::tryToSaveSimInfo = true;
     } else if (*i == "--backward-fit-pca") {
       Config::backwardFit = true;
       Config::includePCA = true;
@@ -1190,45 +1023,16 @@ int main(int argc, const char* argv[]) {
     } else if (*i == "--cmssw-stdseeds") {
       Config::geomPlugin = "CMS-phase1";
       Config::seedInput = cmsswSeeds;
-      Config::seedCleaning = noCleaning;
     } else if (*i == "--cmssw-n2seeds") {
       Config::geomPlugin = "CMS-phase1";
       Config::seedInput = cmsswSeeds;
-      Config::seedCleaning = cleanSeedsN2;
     } else if (*i == "--cmssw-pureseeds") {
       Config::geomPlugin = "CMS-phase1";
       Config::seedInput = cmsswSeeds;
-      Config::seedCleaning = cleanSeedsPure;
       Config::readCmsswTracks = true;
     } else if (*i == "--cmssw-goodlabelseeds") {
       Config::geomPlugin = "CMS-phase1";
       Config::seedInput = cmsswSeeds;
-      Config::seedCleaning = cleanSeedsBadLabel;
-    } else if (*i == "--cmssw-val-fhit-bhit") {
-      Config::cmssw_val = true;
-      Config::readCmsswTracks = true;
-      Config::cmsswMatchingFW = hitBased;
-      Config::cmsswMatchingBK = hitBased;
-    } else if (*i == "--cmssw-val-fhit-bprm") {
-      Config::cmssw_val = true;
-      Config::readCmsswTracks = true;
-      Config::cmsswMatchingFW = hitBased;
-      Config::cmsswMatchingBK = trkParamBased;
-    } else if (*i == "--cmssw-val-fprm-bhit") {
-      Config::cmssw_val = true;
-      Config::readCmsswTracks = true;
-      Config::cmsswMatchingFW = trkParamBased;
-      Config::cmsswMatchingBK = hitBased;
-    } else if (*i == "--cmssw-val-fprm-bprm") {
-      Config::cmssw_val = true;
-      Config::readCmsswTracks = true;
-      Config::cmsswMatchingFW = trkParamBased;
-      Config::cmsswMatchingBK = trkParamBased;
-    } else if (*i == "--cmssw-val-label") {
-      Config::cmssw_val = true;
-      Config::readCmsswTracks = true;
-      Config::cmsswMatchingFW = labelBased;
-      Config::cmsswMatchingBK = labelBased;
     } else if (*i == "--json-load") {
       next_arg_or_die(mArgs, i);
       Config::json_load_filenames.push_back(*i);
@@ -1255,17 +1059,6 @@ int main(int argc, const char* argv[]) {
   }
 
   // clang-format off
-
-  // Do some checking of options before going...
-  if (Config::seedCleaning != cleanSeedsPure &&
-      (Config::cmsswMatchingFW == labelBased || Config::cmsswMatchingBK == labelBased)) {
-    std::cerr << "What have you done?!? Can't mix cmssw label matching without pure seeds! Exiting...\n";
-    exit(1);
-  } else if (Config::mtvLikeValidation && Config::inclusiveShorts) {
-    std::cerr << "What have you done?!? Short reco tracks are already accounted for in the MTV-Like Validation! Inclusive "
-                 "shorts is only an option for the standard simval, and will break the MTV-Like simval! Exiting...\n";
-    exit(1);
-  }
 
   Config::recalculateDependentConstants();
 

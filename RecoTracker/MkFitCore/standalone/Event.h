@@ -4,7 +4,8 @@
 #include "RecoTracker/MkFitCore/interface/Config.h"
 #include "RecoTracker/MkFitCore/interface/Track.h"
 #include "RecoTracker/MkFitCore/interface/BeamSpot.h"
-#include "Validation.h"
+#include "RecoTracker/MkFitCore/standalone/ConfigStandalone.h"
+#include "RecoTracker/MkFitCore/standalone/TrackExtra.h"
 
 #ifdef MKFIT_TRACE
 #include "RecoTracker/MkFitCore/standalone/DataFormats/RntStructs.h"
@@ -77,11 +78,8 @@ namespace mkfit {
   class Event {
   public:
     explicit Event(int evtID, int nLayers);
-    Event(Validation &v, int evtID, int nLayers);
 
     void reset(int evtID);
-    void validate();
-    void printStats(const TrackVec &, TrackExtraVec &);
 
     int evtID() const { return evtID_; }
     void resetLayerHitMap(bool resetSimHits);
@@ -95,19 +93,14 @@ namespace mkfit {
     void setInputFromCMSSW(std::vector<HitVec> hits, TrackVec seeds);
 
     int use_seeds_from_cmsswtracks();  //special mode --> use only seeds which generated cmssw reco track
-    int clean_cms_simtracks();
     int clean_cms_seedtracks(
         TrackVec *seed_ptr = nullptr);    //operates on seedTracks_; returns the number of cleaned seeds
     int clean_cms_seedtracks_badlabel();  //operates on seedTracks_, removes those with label == -1;
     void relabel_bad_seedtracks();
-    void relabel_cmsswtracks_from_seeds();
 
-    int select_tracks_iter(unsigned int n = 0);  //for cmssw input
 
     void fill_hitmask_bool_vectors(int track_algo, std::vector<std::vector<bool>> &layer_masks);
     void fill_hitmask_bool_vectors(std::vector<int> &track_algo_vec, std::vector<std::vector<bool>> &layer_masks);
-
-    Validation &validation_;
 
     // For seed access in deep data dumpers.
     struct SimInfoFromHits {
@@ -172,9 +165,6 @@ namespace mkfit {
 
     TrackVec simTracks_, seedTracks_, candidateTracks_, fitTracks_;
     TrackVec cmsswTracks_;
-    // validation sets these, so needs to be mutable
-    mutable TrackExtraVec simTracksExtra_, seedTracksExtra_, candidateTracksExtra_, fitTracksExtra_;
-    mutable TrackExtraVec cmsswTracksExtra_;
 
     TSVec simTrackStates_;
     // Truth state per SIM HIT, indexed by mcHitID (parallel to simHitsInfo_).

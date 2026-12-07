@@ -123,7 +123,6 @@ Below are some rules and procedures on how to submit changes to the main develop
    3. Compile test: ```make -j 32 AVX2:=1```. Fix compilation errors if they are your fault or email the group / person responsible to fix their errors! 
    4. Run benchmark test: ```./mkFit/mkFit --cmssw-n2seeds --input-file /data2/slava77/samples/2017/pass-4874f28/initialStep/PU70HS/10224.0_TTbar_13+TTbar_13TeV_TuneCUETP8M1_2017PU_GenSimFullINPUT+DigiFullPU_2017PU+RecoFullPU_2017PU+HARVESTFullPU_2017PU/a/memoryFile.fv3.clean.writeAll.recT.072617.bin --build-ce --num-thr 64 --num-events 20```. Ensure the test did not crash, and fix any segfaults / run-time errors! 
    5. Compile with ROOT test: ```make -j 32 AVX2:=1 WITH_ROOT:=1```. Before compiling, make sure to do a ```make distclean```, as we do not want conflicting object definitions. Fix errors if compilation fails.
-   6. Run validation test:  ```./mkFit/mkFit --cmssw-n2seeds --input-file /data2/slava77/samples/2017/pass-4874f28/initialStep/PU70HS/10224.0_TTbar_13+TTbar_13TeV_TuneCUETP8M1_2017PU_GenSimFullINPUT+DigiFullPU_2017PU+RecoFullPU_2017PU+HARVESTFullPU_2017PU/a/memoryFile.fv3.clean.writeAll.recT.072617.bin --build-ce --num-thr 64 --num-events 20 --backward-fit-pca --cmssw-val-fhit-bprm```. Ensure the test did not crash! 
 6. Measure the compute performance (see Section 5) and the physics performance (the probes of the shell, see ```RecoTracker/MkFitCMS/standalone/Probe/README.md```). If you notice changes to compute or physics performance, make sure to understand why! Even if you are proposing a technical two-line change, please follow this step as it ensures we have a full history of changes.
 7. Prepare a Pull Request (PR)
    1. Push your branch to your forked repo on GitHub: ```git push <forked_repo_name> <branch>```
@@ -155,7 +154,7 @@ This file is where the ```main()``` function is called for running the executabl
 
 ```test_standard()``` does the majority of the work: running the toy simulation, reading or writing binary files, and running the various tests. The outer loop is a TBB parallel-for over the number of threads used for running multiple-events-in-flight (MEIF). The default is one event in flight. The inner loop is over the number of events specified for that thread. The number of events in total to run over can be specified as a command line option. When running multiple-events-in-flight, in order to have reasonable statistics from variable load from different events, it is advised to have at least 20 events per thread.  When we refer to "total loop time" of the code, we are timing the inner loop section for each event, which includes I/O. However, for the sake of the plots, we simply sum the time for all events and all threads, and divide by the number of events run to obtain an average per event time.
 
-Within the inner loop, a file is read in, then the various building and fitting tests are run. At the end of each event there is optional printout, as well as at the end of all tthe events for a thread. If running the validation with multiple-events-in-flight is enabled, you will have to ```hadd``` these files into one file before making plots. This is handled automatically within the scripts. 
+Within the inner loop, a file is read in, then the various building and fitting tests are run. At the end of each event there is optional printout, as well as at the end of all tthe events for a thread.
 
 ### mkFit/buildtestMPlex.[h,cc]
 
@@ -211,10 +210,6 @@ Contains the Config namespace. Specifies configurable parameters for the code. F
 
 Tracker Geometry plugin also initialized here.
 
-### Validation code
-
-Described in validation manifesto. See Section 8 for more info on manifesto.
-
 ### TO DO
 
 - flesh out sections as needed
@@ -240,8 +235,7 @@ There are some sections of code that are not in use anymore and/or are not regul
 Given that this is a living repository, the comments in the code may not always be enough. Here are some useful other README's within this repo:
 - afer compiling the code, do: ```./mkFit/mkFit --help``` : Describes the full list of command line options, inputs, and defaults when running mkFit. The list can also be seen in the code in mkFit/mkFit.cc, although the defaults are hidden behind Config.[h,cc], as well as mkFit.cc.
 - cmssw-trackerinfo-desc.txt : Describes the structure of the CMS Phase-I geometry as represented within this repo.
-- index-desc.txt : Desribes the various hit and track indices used by different sets of tracks throughout the different stages of the read in, seeding, building, fitting, and validation.
-- validation-desc.txt : The validation manifesto: (somewhat) up-to-date description of the full physics validation suite. It is complemented by a somewhat out-of-date [code flow diagram](https://indico.cern.ch/event/656884/contributions/2676532/attachments/1513662/2363067/validation_flow_diagram-v4.pdf).
+- index-desc.txt : Desribes the various hit and track indices used by different sets of tracks throughout the different stages of the read in, seeding, building, and fitting.
 
 ## Section 9: CMSSW integration
 
@@ -597,7 +591,6 @@ This can be overcome by loading ```gdb``` over CVMFS: ```source /cvmfs/cms.cern.
 - CE: Clone Engine (building routine that keeps N candidates per seed, performing the KF update after hits have been saved)
 - CMS: Compact Muon Solenoid
 - CMSSW: CMS Software
-- CMSSWVal: CMSSWTrack Validation, use cmssw tracks as reference set of tracks for association
 - GH: GitHub
 - GPU: Graphical Processing Unit
 - GUI: Graphical User Interface
@@ -612,7 +605,6 @@ This can be overcome by loading ```gdb``` over CVMFS: ```source /cvmfs/cms.cern.
 - PCA: Point of closest approach to either the origin or the BS
 - PR: Pull Request
 - Reco: Reconstruction
-- SimVal: SimTrack validation, use simtracks as reference set of tracks for association
 - SKL-SP: Skylake Scalable Performance
 - SNB: Sandy Bridge
 - SSE: Streaming SIMD Extensions

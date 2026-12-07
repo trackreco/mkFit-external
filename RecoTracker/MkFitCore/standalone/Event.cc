@@ -12,8 +12,6 @@
 #include <format>
 
 namespace {
-  std::unique_ptr<mkfit::Validation> dummyValidation(mkfit::Validation::make_validation("dummy", nullptr));
-
   // Data files before format version 10 hold the tracks with a CCS covariance (x, y, z, 1/pT, phi, theta) in a 6x6:
   // TrackState as it was then, and Track's record with it. The members after the state are those of TrackBase,
   // unchanged; the hits' std::vector of Track is not read (the hits follow the records). openRead() checks the
@@ -51,15 +49,9 @@ namespace mkfit {
 
   std::mutex Event::printmutex;
 
-  Event::Event(int evtID, int nLayers) : validation_(*dummyValidation), evtID_(evtID) {
+  Event::Event(int evtID, int nLayers) : evtID_(evtID) {
     layerHits_.resize(nLayers);
     layerHitMasks_.resize(nLayers);
-  }
-
-  Event::Event(Validation &v, int evtID, int nLayers) : validation_(v), evtID_(evtID) {
-    layerHits_.resize(nLayers);
-    layerHitMasks_.resize(nLayers);
-    validation_.resetValidationMaps();  // need to reset maps for every event.
   }
 
   void Event::reset(int evtID) {
@@ -76,18 +68,11 @@ namespace mkfit {
     simTrackStates_.clear();
     simHitStates_.clear();
     simTracks_.clear();
-    simTracksExtra_.clear();
     seedTracks_.clear();
-    seedTracksExtra_.clear();
     candidateTracks_.clear();
-    candidateTracksExtra_.clear();
     fitTracks_.clear();
-    fitTracksExtra_.clear();
     cmsswTracks_.clear();
-    cmsswTracksExtra_.clear();
     beamSpot_ = {};
-
-    validation_.resetValidationMaps();  // need to reset maps for every event.
 
   #ifdef MKFIT_TRACE
     trCandMetas_.clear();
@@ -101,64 +86,6 @@ namespace mkfit {
     trSIFHforSeedByMeta_.clear();
     trSIFHforCandByMeta_.clear();
   #endif
-  }
-
-  void Event::validate() {
-    // special map needed for sim_val_for_cmssw + set the track scores
-    if (Config::sim_val_for_cmssw) {
-      validation_.makeRecoTkToSeedTkMapsDumbCMSSW(*this);
-      validation_.setTrackScoresDumbCMSSW(*this);
-    }
-
-    // standard eff/fr/dr validation
-    if (Config::sim_val || Config::sim_val_for_cmssw) {
-      validation_.setTrackExtras(*this);
-      validation_.makeSimTkToRecoTksMaps(*this);
-      validation_.makeSeedTkToRecoTkMaps(*this);
-      validation_.fillEfficiencyTree(*this);
-      validation_.fillFakeRateTree(*this);
-    }
-
-    // special cmssw to mkfit validation
-    if (Config::cmssw_val) {
-      validation_.makeCMSSWTkToSeedTkMap(*this);
-      validation_.makeRecoTkToRecoTkMaps(*this);
-      validation_.setTrackExtras(*this);
-      validation_.makeCMSSWTkToRecoTksMaps(*this);
-      validation_.fillCMSSWEfficiencyTree(*this);
-      validation_.fillCMSSWFakeRateTree(*this);
-    }
-
-    if (Config::fit_val) {  // fit val for z-phi tuning
-      validation_.fillFitTree(*this);
-    }
-  }
-
-  void Event::printStats(const TrackVec &trks, TrackExtraVec &trkextras) {
-    int miss(0), found(0), fp_10(0), fp_20(0), hit8(0), h8_10(0), h8_20(0);
-
-    for (auto &&trk : trks) {
-      auto &&extra = trkextras[trk.label()];
-      extra.setMCTrackIDInfo(trk, layerHits_, simHitsInfo_, simTracks_, false, true);
-      if (extra.mcTrackID() < 0) {
-        ++miss;
-      } else {
-        auto &&mctrk = simTracks_[extra.mcTrackID()];
-        auto pr = trk.pT() / mctrk.pT();
-        found++;
-        bool h8 = trk.nFoundHits() >= 8;
-        bool pt10 = pr > 0.9 && pr < 1.1;
-        bool pt20 = pr > 0.8 && pr < 1.2;
-        fp_10 += pt10;
-        fp_20 += pt20;
-        hit8 += h8;
-        h8_10 += h8 && pt10;
-        h8_20 += h8 && pt20;
-      }
-    }
-    std::cout << "found tracks=" << found << "  in pT 10%=" << fp_10 << "  in pT 20%=" << fp_20
-              << "     no_mc_assoc=" << miss << std::endl
-              << "  nH >= 8   =" << hit8 << "  in pT 10%=" << h8_10 << "  in pT 20%=" << h8_20 << std::endl;
   }
 
   void Event::write_out(DataFile &data_file) {
@@ -570,48 +497,6 @@ namespace mkfit {
 
   //------------------------------------------------------------------------------
 
-  int Event::clean_cms_simtracks() {
-    // Sim tracks from cmssw have the following issues:
-    // - hits are not sorted by layer;
-    // - there are tracks with too low number of hits, even 0;
-    // - even with enough hits, there can be too few layers (esp. in endcap);
-    // - tracks from secondaries can have extremely low pT.
-    // Possible further checks:
-    // - make sure enough hits exist in seeding layers.
-    //
-    // What is done:
-    // 1. Hits are sorted by layer;
-    // 2. Non-findable tracks are marked with Track::Status::not_findable flag.
-    //
-    // Returns number of passed simtracks.
-
-    dprintf("Event::clean_cms_simtracks processing %lu simtracks.\n", simTracks_.size());
-
-    int n_acc = 0;
-    [[maybe_unused]] int i = -1;
-    for (Track &t : simTracks_) {
-      i++;
-
-      t.sortHitsByLayer();
-
-      const int lyr_cnt = t.nUniqueLayers();
-
-      //const int lasthit = t.getLastFoundHitPos();
-      //const float eta = layerHits_[t.getHitLyr(lasthit)][t.getHitIdx(lasthit)].eta();
-
-      if (lyr_cnt < Config::cmsSelMinLayers)  // || Config::TrkInfo.is_transition(eta))
-      {
-        dprintf("Rejecting simtrack %d, n_hits=%d, n_layers=%d, pT=%f\n", i, t.nFoundHits(), lyr_cnt, t.pT());
-        t.setNotFindable();
-      } else {
-        dprintf("Accepting simtrack %d, n_hits=%d, n_layers=%d, pT=%f\n", i, t.nFoundHits(), lyr_cnt, t.pT());
-        ++n_acc;
-      }
-    }
-
-    return n_acc;
-  }
-
   int Event::clean_cms_seedtracks(TrackVec *seed_ptr) {
     const float etamax_brl = Config::c_etamax_brl;
     const float dpt_common = Config::c_dpt_common;
@@ -752,42 +637,6 @@ namespace mkfit {
     return seeds.size();
   }
 
-  int Event::select_tracks_iter(unsigned int n) {
-    if (n == 0)
-      return 1;
-
-    unsigned int algorithms[] = {4, 22, 23, 5, 24, 7, 8, 9, 10, 6};  //to be stored somewhere common
-
-    //saving seeds by algorithm
-    const int ns = seedTracks_.size();
-
-    TrackVec cleanSeedTracks;
-    cleanSeedTracks.reserve(ns);
-
-    for (int ts = 0; ts < ns; ts++) {
-      const Track &tk = seedTracks_[ts];
-      unsigned int algo = (unsigned int)tk.algorithm();
-      if (std::find(algorithms, algorithms + n, algo) != algorithms + n)
-        cleanSeedTracks.emplace_back(seedTracks_[ts]);
-    }
-    seedTracks_.swap(cleanSeedTracks);
-
-    //saving tracks by algorithm
-    const int nt = cmsswTracks_.size();
-
-    TrackVec cleanTracks;
-    cleanTracks.reserve(nt);
-
-    for (int ts = 0; ts < nt; ts++) {
-      const Track &tk = cmsswTracks_[ts];
-      unsigned int algo = (unsigned int)tk.algorithm();
-      if (std::find(algorithms, algorithms + n, algo) != algorithms + n)
-        cleanTracks.emplace_back(cmsswTracks_[ts]);
-    }
-    cmsswTracks_.swap(cleanTracks);
-    return cmsswTracks_.size() + seedTracks_.size();
-  }
-
   int Event::clean_cms_seedtracks_badlabel() {
     printf("***\n*** REMOVING SEEDS WITH BAD LABEL. This is a development hack. ***\n***\n");
     TrackVec buf;
@@ -817,21 +666,6 @@ namespace mkfit {
     for (auto &&track : seedTracks_) {
       if (track.label() < 0)
         track.setLabel(--newlabel);
-    }
-  }
-
-  void Event::relabel_cmsswtracks_from_seeds() {
-    std::map<int, int> cmsswLabelMap;
-    for (size_t iseed = 0; iseed < seedTracks_.size(); iseed++) {
-      for (size_t icmssw = 0; icmssw < cmsswTracks_.size(); icmssw++) {
-        if (cmsswTracks_[icmssw].label() == static_cast<int>(iseed)) {
-          cmsswLabelMap[icmssw] = seedTracks_[iseed].label();
-          break;
-        }
-      }
-    }
-    for (size_t icmssw = 0; icmssw < cmsswTracks_.size(); icmssw++) {
-      cmsswTracks_[icmssw].setLabel(cmsswLabelMap[icmssw]);
     }
   }
 

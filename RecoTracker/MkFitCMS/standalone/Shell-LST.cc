@@ -917,7 +917,7 @@ namespace mkfit {
   //
   // Intended for a sample with ordinary CMSSW iteration seeds, e.g.
   //   ./mkFit --input-file .../ntuple_ttbar_PU-p2.bin --geom CMS-phase2
-  //     --seed-input cmssw --seed-cleaning n2 --build-mimi --build-mimi-v2p2
+  //     --seed-input cmssw --build-mimi --build-mimi-v2p2
   //     --num-iters-cmssw 1 --num-events 10 --shell
   //     --shell-command "gROOT->SetBatch(kTRUE)"
   //     --shell-command 's.TraceFwdSearch(10, "fwd", 4)'

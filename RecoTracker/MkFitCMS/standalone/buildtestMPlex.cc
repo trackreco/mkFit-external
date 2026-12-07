@@ -82,31 +82,13 @@ namespace mkfit {
   }  // namespace
 
   //==============================================================================
-  // runBuildTestPlexDumbCMSSW
-  //==============================================================================
-
-  void runBuildingTestPlexDumbCMSSW(Event &ev, const EventOfHits &eoh, MkBuilder &builder) {
-    const IterationConfig &itconf = Config::ItrInfo[0];
-
-    MkJob job({Config::TrkInfo, itconf, eoh, eoh.refBeamSpot()});
-
-    builder.begin_event(&job, &ev, __func__);
-
-    if (Config::sim_val_for_cmssw) {
-      StdSeq::root_val_dumb_cmssw(&ev);
-    }
-
-    builder.end_event();
-  }
-
-  //==============================================================================
   // runBuildTestPlex Combinatorial: CloneEngine
   //==============================================================================
 
   double runBuildingTestPlexCloneEngine(Event &ev, const EventOfHits &eoh, MkBuilder &builder) {
     const IterationConfig &itconf = Config::ItrInfo[0];
 
-    const bool validation_on = (Config::sim_val || Config::quality_val);
+    const bool validation_on = Config::quality_val;
 
     TrackVec seeds1;
     if (validation_on) {
@@ -160,7 +142,7 @@ namespace mkfit {
 
     check_nan_n_silly_candidates(ev);
 
-    // first store candidate tracks - needed for quality_val and root_validation
+    // first store candidate tracks - needed for quality_val
     ev.candidateTracks_.clear();
     builder.export_best_comb_cands(ev.candidateTracks_);
 
@@ -215,14 +197,10 @@ namespace mkfit {
       check_nan_n_silly_bkfit(ev);
     }
 
-    // CCCC StdSeq::handle_duplicates(&ev);
-
     // validation section
     if (Config::quality_val) {
       StdSeq::Quality qval;
       qval.quality_val(&ev);
-    } else if (Config::sim_val || Config::cmssw_val) {
-      StdSeq::root_val(&ev);
     }
 
     ev.resetCurrentSeedTracks();
@@ -268,7 +246,7 @@ namespace mkfit {
       return timevec;
     timevec.resize(n + 1, 0.0);
 
-    const bool validation_on = (Config::sim_val || Config::quality_val);
+    const bool validation_on = Config::quality_val;
 
     TrackVec seeds_used;
     TrackVec seeds1;
@@ -441,8 +419,6 @@ namespace mkfit {
     if (Config::quality_val) {
       StdSeq::Quality qval;
       qval.quality_val(&ev);
-    } else if (Config::sim_val || Config::cmssw_val) {
-      StdSeq::root_val(&ev);
     }
 
     // ev.print_tracks(ev.candidateTracks_, true);
