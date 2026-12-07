@@ -1076,7 +1076,7 @@ int main(int argc, char* argv[]) {
       float dzErr2 = trk_dzErr->at(ir);
       dzErr2 *= dzErr2;
       float dzErrF2 = trk_dzErr->at(ir) * (pt * pz / p2);
-      dzErr2 *= dzErr2;
+      dzErrF2 *= dzErrF2;
       err.At(0, 0) = dxyErr2 * sP * sP + dzErrF2 * cP * cP;
       err.At(0, 1) = -dxyErr2 * cP * sP + dzErrF2 * cP * sP;
       err.At(1, 1) = dxyErr2 * cP * cP + dzErrF2 * sP * sP;
