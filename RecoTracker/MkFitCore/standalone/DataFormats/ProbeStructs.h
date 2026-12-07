@@ -394,7 +394,9 @@ struct ProbeSearchMiss {
 // the update shrinking too hard or the propagation not growing enough -- the
 // aggregate cannot distinguish them.
 //
-// sigma is projected onto the search's own coordinates, not read off a diagonal:
+// sigma is projected onto the search's own coordinates, not read off a diagonal,
+// with err the CCS covariance on the layer surface (TrackErrCCS: the barrel
+// cylinder through the state's point, the endcap disk):
 //   barrel  q = z    -> sigma_q^2 = err(2,2)
 //   endcap  q = r    -> sigma_q^2 = (x^2 exx + 2xy exy + y^2 eyy) / r^2
 //   phi (position)   -> sigma_phi^2 = (y^2 exx - 2xy exy + x^2 eyy) / r^4

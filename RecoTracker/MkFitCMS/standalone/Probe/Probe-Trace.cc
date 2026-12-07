@@ -101,19 +101,24 @@ namespace mkfit {
     std::vector<ProbeSearchMiss> g_sm;
     std::vector<ProbeCovStep>    g_cs;
 
-    // Project a 6x6 CCS covariance onto the search's own coordinates. Reading
-    // err(2,2) as "sigma_q" is only right in the barrel; in the endcap q is r
-    // and needs the full transverse block.
+    // The state's errors in the search's own coordinates on the layer surface
+    // (TrackErrCCS): the barrel cylinder through the state's point, normal
+    // (x, y, 0), where q = z; the endcap disk, normal (0, 0, 1), where q = r;
+    // and the azimuth of the position.
     [[maybe_unused]] void project_sigma(const mkfit::TrackState &ts, bool barrel,
                                         float &sig_q, float &sig_phi) {
       const double x = ts.parameters[0], y = ts.parameters[1];
-      const double r2 = x*x + y*y;
-      const double exx = ts.errCCS(0,0), eyy = ts.errCCS(1,1), exy = ts.errCCS(0,1);
-      sig_q = barrel ? (float) std::sqrt(std::max(0.0, (double) ts.errCCS(2,2)))
-                     : (r2 > 0 ? (float) std::sqrt(std::max(0.0,
-                         (x*x*exx + 2*x*y*exy + y*y*eyy) / r2)) : -1.f);
-      sig_phi = r2 > 0 ? (float) std::sqrt(std::max(0.0,
-                  (y*y*exx - 2*x*y*exy + x*x*eyy) / (r2*r2))) : -1.f;
+      const double r2 = x * x + y * y;
+      if (r2 <= 0) {
+        sig_q = sig_phi = -1.f;
+        return;
+      }
+      const mkfit::TrackErrCCS e = ts.errCCS(barrel ? mkfit::SVector3(x, y, 0) : mkfit::SVector3(0, 0, 1));
+      const double exx = e(0, 0), eyy = e(1, 1), exy = e(0, 1);
+      // A covariance that is not positive semi-definite can give a negative variance: clamped at zero.
+      sig_q = barrel ? (float)std::sqrt(std::max(0.0, (double)e(2, 2)))
+                     : (float)std::sqrt(std::max(0.0, (x * x * exx + 2 * x * y * exy + y * y * eyy) / r2));
+      sig_phi = (float)std::sqrt(std::max(0.0, (y * y * exx - 2 * x * y * exy + x * x * eyy) / (r2 * r2)));
     }
     int g_sh_evt = -1;
   }

@@ -143,11 +143,14 @@ void AnRun::RunOldVecBased() {
   // longer exists -- they are now on TrKalmanUpdate::updated_state, reached via
   // kalman_id, and only present in MKFIT_TRACE_KALMAN_DEBUG builds.
   // TrKalmanUpdate::propagated_state is available the same way, if the
-  // pre-update errors are wanted here too.
+  // pre-update errors are wanted here too. The errors are CCS on the plane
+  // perpendicular to the track (TrackErrCCS with the normal momDir()).
 #ifdef MKFIT_TRACE_KALMAN_DEBUG
   #define KU_ERR_DEFINE(NAME)                                                  \
     .Define(#NAME, [this](int kid) {                                           \
-        return kid >= 0 ? EV.trKalmanUpdates_[kid].updated_state.NAME() : -1.0f; }, \
+        if (kid < 0) return -1.0f;                                             \
+        const mkfit::TrackState &us = EV.trKalmanUpdates_[kid].updated_state;  \
+        return us.errCCS(us.momDir()).NAME(); },                               \
         {"kalman_id"})
 #endif
 
@@ -852,6 +855,15 @@ inline ROOT::RVec<float> log10_safe(const ROOT::RVec<float>& cov) {
 void AnRun::Run_Stage2_RootState_Covariance_Check() {
   // Stage 2 = BkwSearch (index 2 in stage_ids array)
   // Extract and plot diagonal elements of covariance matrix
+  // Diagonal element I of the CCS covariance of the stage-2 root state on the plane perpendicular to the track
+  // (TrackErrCCS with the normal momDir(): the position spread without a move onto a surface). As EV_GATHER,
+  // unguarded.
+#define S2_COV_CCS(I)                                                                                \
+  [](const mkfit::Event* ev, const ROOT::RVec<int> idx_vec) {                                        \
+    return gather_with_member(                                                                       \
+        ev->trCandStates_, [](auto& s) { return s.state.errCCS(s.state.momDir())(I, I); }, idx_vec); \
+  }, { "event", "stage2_root_state_id" }
+
   auto r = (*m_rdf_event)
   .Define("seed_id", EV_GATHER(trCandMetas_, seed, "meta_id"))
   .Define("sim_id", EV_GATHER(trCandMetas_, sim, "meta_id"))
@@ -868,13 +880,13 @@ void AnRun::Run_Stage2_RootState_Covariance_Check() {
    .Define("seed_eta", EV_GATHER(trSeeds_, momEta(), "seed_id"))
   .Define("seed_pt", EV_GATHER(trSeeds_, pT(), "seed_id"))
   .Define("valid_s2", "stage2_root_state_id >= 0")
-  // Extract 6 diagonal covariance elements
-  .Define("cov_00", EV_GATHER(trCandStates_, state.errCCS(0, 0), "stage2_root_state_id"))
-  .Define("cov_11", EV_GATHER(trCandStates_, state.errCCS(1, 1), "stage2_root_state_id"))
-  .Define("cov_22", EV_GATHER(trCandStates_, state.errCCS(2, 2), "stage2_root_state_id"))
-  .Define("cov_33", EV_GATHER(trCandStates_, state.errCCS(3, 3), "stage2_root_state_id"))
-  .Define("cov_44", EV_GATHER(trCandStates_, state.errCCS(4, 4), "stage2_root_state_id"))
-  .Define("cov_55", EV_GATHER(trCandStates_, state.errCCS(5, 5), "stage2_root_state_id"))
+  // Extract 6 diagonal covariance elements, CCS on the plane perpendicular to the track (S2_COV_CCS above)
+  .Define("cov_00", S2_COV_CCS(0))
+  .Define("cov_11", S2_COV_CCS(1))
+  .Define("cov_22", S2_COV_CCS(2))
+  .Define("cov_33", S2_COV_CCS(3))
+  .Define("cov_44", S2_COV_CCS(4))
+  .Define("cov_55", S2_COV_CCS(5))
 
   // Log10 versions (using Transform - cleaner)
   // .Define("log10_cov_00", "log10_safe(cov_00)")
@@ -890,6 +902,7 @@ void AnRun::Run_Stage2_RootState_Covariance_Check() {
   DEF_LOG10(cov_44)
   DEF_LOG10(cov_55)
   ;
+#undef S2_COV_CCS
 
   m_Cov = r;
 
