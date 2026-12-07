@@ -189,6 +189,10 @@ namespace mkfit {
       if (do_backward_search)
         builder.endBkwSearch();
 
+      // The propagation to the PCA, after the backward search and the post-fit filter.
+      // propagateToPCA() returns at once without --include-pca (PropagationConfig::propagate_to_pca).
+      builder.propagateToPCA();
+
       builder.select_best_comb_cands(true);  // true: clear m_tracks
       if (Config::removeDuplicates && itconf.m_duplicate_cleaner)
         itconf.m_duplicate_cleaner(builder.ref_tracks_nc(), itconf, Config::TrkInfo, eoh.refBeamSpot());
@@ -387,6 +391,10 @@ namespace mkfit {
 
         if (do_backward_search)
           builder.endBkwSearch();
+
+        // The propagation to the PCA, after the backward search and the post-fit filter.
+        // propagateToPCA() returns at once without --include-pca (PropagationConfig::propagate_to_pca).
+        builder.propagateToPCA();
 
         builder.select_best_comb_cands(true);  // true -> clear m_tracks as they were already filled once above
 

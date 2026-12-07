@@ -439,6 +439,10 @@ namespace mkfit {
 
       builder.endBkwSearch();
 
+      // The propagation to the PCA, after the backward search.
+      // propagateToPCA() returns at once without --include-pca (PropagationConfig::propagate_to_pca).
+      builder.propagateToPCA();
+
       builder.export_best_comb_cands(out_tracks, false /*true*/); // do not remove missing hits
 
       ctx.ev->candidateTracks_ = ctx.tracks; // For quality-val and tracing

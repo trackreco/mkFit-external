@@ -367,7 +367,7 @@ namespace {
     // ti.print_tracker(2); // 1 - print layers, 2 - print layers and modules
 
     PropagationConfig &pconf = ti.prop_config_nc();
-    pconf.backward_fit_to_pca = Config::includePCA;
+    pconf.propagate_to_pca = Config::includePCA;
     pconf.finding_requires_propagation_to_hit_pos = true;
     pconf.finding_inter_layer_pflags = PropagationFlags(PF_use_param_b_field | PF_apply_material);
     if (Config::usePropToPlane)
