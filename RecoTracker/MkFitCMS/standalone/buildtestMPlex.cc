@@ -85,22 +85,27 @@ namespace mkfit {
   // runBuildTestPlex Combinatorial: CloneEngine
   //==============================================================================
 
-  double runBuildingTestPlexCloneEngine(Event &ev, const EventOfHits &eoh, MkBuilder &builder) {
-    const IterationConfig &itconf = Config::ItrInfo[0];
+  double runBuildingTestPlexCloneEngine(Event &ev, const EventOfHits &eoh, MkBuilder &builder, int iter) {
+    const IterationConfig &itconf = Config::ItrInfo[iter];
 
     const bool validation_on = Config::quality_val;
 
-    TrackVec seeds1;
+    // The seeds of the iteration. ev.seedTracks_ holds them while the driver runs, quality-val reads them there; the
+    // event's seeds are put back at the end.
+    TrackVec seeds_all;
+    for (auto const &s : ev.seedTracks_) {
+      if (s.algoint() == itconf.m_track_algorithm)
+        seeds_all.push_back(s);
+    }
+    ev.seedTracks_.swap(seeds_all);
     if (validation_on) {
-      unsigned int algorithms[] = {4};  //only initialStep
-
-      for (auto const &s : ev.seedTracks_) {
-        //keep seeds form the first iteration for processing
-        if (std::find(algorithms, algorithms + 1, s.algoint()) != algorithms + 1)
-          seeds1.push_back(s);
-      }
-      ev.seedTracks_.swap(seeds1);  //necessary for the validation - PrepareSeeds
-      ev.relabel_bad_seedtracks();  //necessary for the validation - PrepareSeeds
+      ev.relabel_bad_seedtracks();
+      // The findability of the sim tracks, from the seeds before cleaning, as runBtpCe_MultiIter() sets it.
+      StdSeq::prep_simtracks(&ev);
+    }
+    if (itconf.m_requires_seed_hit_sorting) {
+      for (auto &s : ev.seedTracks_)
+        s.sortHitsByLayer();
     }
 
     // Choose building function - CloneEngine vs FinderV2p2
@@ -118,11 +123,21 @@ namespace mkfit {
 
     builder.begin_event(&job, &ev, __func__);
 
-    bool seeds_sorted = false;
-    // CCCC builder.PrepareSeeds();
+    // The iteration's seed cleaner and seed_post_cleaning(), as runBtpCe_MultiIter() and CMSSW run them.
+    const bool do_seed_clean = bool(itconf.m_seed_cleaner);
+    if (do_seed_clean)
+      itconf.m_seed_cleaner(ev.seedTracks_, itconf, eoh.refBeamSpot());
+    builder.seed_post_cleaning(ev.seedTracks_);
+
+    if (ev.seedTracks_.empty()) {
+      builder.end_event();
+      ev.seedTracks_.swap(seeds_all);
+      return 0;
+    }
+
     ev.setCurrentSeedTracks(ev.seedTracks_);
 
-    builder.find_tracks_load_seeds(ev.seedTracks_, seeds_sorted);
+    builder.find_tracks_load_seeds(ev.seedTracks_, do_seed_clean);
 
 #ifdef USE_VTUNE_PAUSE
     __SSC_MARK(0x111);  // use this to resume Intel SDE at the same point
@@ -213,9 +228,7 @@ namespace mkfit {
 
     // ev.print_tracks(ev.candidateTracks_, true);
 
-    if (validation_on) {
-      ev.seedTracks_.swap(seeds1);
-    }
+    ev.seedTracks_.swap(seeds_all);
 
     return time;
   }

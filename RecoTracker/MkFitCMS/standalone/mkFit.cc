@@ -52,6 +52,9 @@ namespace V2p2 = mkfit::Config::V2p2;
 // into existence -- option parsing runs before it.
 static int g_max_cands_per_seed = -1;
 
+// --build-ce-iter: the iteration of the configuration that --build-ce runs, an index into Config::ItrInfo.
+static int g_build_ce_iter = 0;
+
 // The options that set V2p2Params (IterationConfig::m_v2p2). Collected while
 // parsing and applied to every iteration config at the end of initGeom(), like
 // --max-cands-per-seed.
@@ -149,6 +152,25 @@ void initGeom() {
            __func__, (int)g_v2p2_setters.size(), ni);
   }
 
+  // The iterations the drivers run must be in the configuration.
+  const int n_iters = Config::ItrInfo.size();
+  if (g_build_ce_iter < 0 || g_build_ce_iter >= n_iters) {
+    fprintf(stderr,
+            "mkFit.cc/%s --build-ce-iter %d is not an iteration of the configuration, 0 to %d.\n",
+            __func__,
+            g_build_ce_iter,
+            n_iters - 1);
+    exit(1);
+  }
+  if (Config::nItersCMSSW > n_iters) {
+    fprintf(stderr,
+            "mkFit.cc/%s --num-iters-cmssw %d is more than the number of iterations of the configuration, %d.\n",
+            __func__,
+            Config::nItersCMSSW,
+            n_iters);
+    exit(1);
+  }
+
   // Test functions for ConfigJsonPatcher
   // cj.test_Direct (Config::ItrInfo[0]);
   // cj.test_Patcher(Config::ItrInfo[0]);
@@ -225,6 +247,10 @@ void test_standard() {
   if (Config::nEvents <= 0) {
     return;
   }
+
+  // --build-mimi without --num-iters-cmssw: 3 iterations, at most as many as the configuration has.
+  if (g_run_build_mimi && Config::nItersCMSSW == 0)
+    Config::nItersCMSSW = std::min(3, Config::ItrInfo.size());
 
   DataFile data_file;
   if (g_operation == "read") {
@@ -334,11 +360,13 @@ void test_standard() {
             int maxLayer_thisthread = 0;
             for (int b = 0; b < Config::finderReportBestOutOfN; ++b) {
               t_cur[0] = 0;
-              t_cur[1] = (g_run_build_default || g_run_build_ce) ? runBuildingTestPlexCloneEngine(ev, eoh, mkb) : 0;
+              t_cur[1] = (g_run_build_default || g_run_build_ce)
+                             ? runBuildingTestPlexCloneEngine(ev, eoh, mkb, g_build_ce_iter)
+                             : 0;
               if (g_run_build_mimi)
                 t_cur_iter = runBtpCe_MultiIter(ev, eoh, mkb, Config::nItersCMSSW);
               t_cur[2] = (g_run_build_mimi) ? t_cur_iter[Config::nItersCMSSW] : 0;
-              if (g_run_build_ce || g_run_build_mimi) {
+              if (g_run_build_default || g_run_build_ce || g_run_build_mimi) {
                 ncands_thisthread = mkb.total_cands();
                 auto const& ln = mkb.max_hits_layer(eoh);
                 maxHits_thisthread = ln.first;
@@ -548,10 +576,12 @@ int main(int argc, const char* argv[]) {
           "BuildingTestMPlex options\n\n"
           " **Specify which building routine you would like to run\n"
           "  --build-ce               run clone engine combinatorial building test (def: %s)\n"
+          "  --build-ce-iter <int>    the iteration that --build-ce runs, an index into the iterations of the\n"
+          "                           configuration (def: %d)\n"
           "  --build-mimi             run clone engine on multiple-iteration test (def: %s)\n"
           "  --build-mimi-v2p2        run v2p2 on multiple-iteration test for fwd and bkw search (def: %s)\n"
-          "  --num-iters-cmssw <int>  number of mimi iterations to run (def: set to 3 when --build-mimi is in effect, "
-          "0 otherwise)\n"
+          "  --num-iters-cmssw <int>  number of mimi iterations to run (def: 3 with --build-mimi, at most the\n"
+          "                           number of iterations of the configuration; 0 otherwise)\n"
           "\n"
           " **Seeding options\n"
           "  --seed-input     <str>   which seed collecion used for building (def: %s)\n"
@@ -684,6 +714,7 @@ int main(int argc, const char* argv[]) {
           Config::numHitsPerTask,
 
           b2a(g_run_build_default || g_run_build_ce),
+          g_build_ce_iter,
           b2a(g_run_build_mimi),
           b2a(Config::mimiUseV2p2),
 
@@ -849,11 +880,12 @@ int main(int argc, const char* argv[]) {
     } else if (*i == "--build-ce") {
       g_run_build_default = false;
       g_run_build_ce = true;
+    } else if (*i == "--build-ce-iter") {
+      next_arg_or_die(mArgs, i);
+      g_build_ce_iter = atoi(i->c_str());
     } else if (*i == "--build-mimi" || *i == "--build-mimi-v2p2") {
       g_run_build_default = false;
       g_run_build_mimi = true;
-      if (Config::nItersCMSSW == 0)
-        Config::nItersCMSSW = 3;
       if (*i == "--build-mimi-v2p2")
         Config::mimiUseV2p2 = true;
     } else if (*i == "--num-iters-cmssw") {
