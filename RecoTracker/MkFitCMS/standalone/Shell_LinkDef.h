@@ -13,6 +13,7 @@
 
 #pragma link C++ typedef mkfit::SVector6;
 #pragma link C++ typedef mkfit::SMatrixSym66;
+#pragma link C++ typedef mkfit::SMatrixSym55;
 #pragma link C++ typedef mkfit::SMatrix66;
 
 #pragma link C++ class mkfit::Shell;

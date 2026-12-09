@@ -194,7 +194,7 @@ namespace mkfit {
   }
 
   // Reference the pre-selection q window to the layer SURFACE rather than to the
-  // fixed path length errPropFromPathL_impl transports the covariance to. See
+  // fixed path length errPropCurvFromPathL_impl transports the covariance to. See
   // MkBins::surface_reference_dq(). Changes dq_track, which the fetch, the WSR,
   // the line pre-cut and the rho region read -- the Kalman update already
   // carries the term, via jacCurv2Loc's cosz.

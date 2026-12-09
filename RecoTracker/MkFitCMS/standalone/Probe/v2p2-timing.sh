@@ -20,9 +20,6 @@
 # search writes a trace record per scanned hit. Timing that measures the
 # instrument. The script refuses to run against a trace build.
 #
-# --num-iters-cmssw 1 is REQUIRED: without it runBtpCe_MultiIter walks
-# Config::ItrInfo past what the phase-2 plugin filled and segfaults.
-#
 #   usage:  v2p2-timing.sh <n_events> <n_reps> <sample>
 # Run it from the build directory whose ./mkFit is to be timed.
 set -e

@@ -377,6 +377,11 @@ namespace mkfit {
       if (do_backward_fit && do_backward_search)
         builder.endBkwSearch();
 
+      // The propagation to the PCA, after the backward search and the post-fit filter.
+      // propagateToPCA() returns at once without --include-pca (PropagationConfig::propagate_to_pca).
+      if (do_backward_fit)
+        builder.propagateToPCA();
+
       builder.export_best_comb_cands(out_tracks, true);
 
       if (do_remove_duplicates && itconf.m_duplicate_cleaner) {

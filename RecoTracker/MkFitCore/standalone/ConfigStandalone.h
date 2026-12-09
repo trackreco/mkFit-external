@@ -21,14 +21,6 @@ namespace mkfit {
   enum seedOpts { simSeeds, cmsswSeeds, findSeeds };
   typedef std::map<std::string, std::pair<seedOpts, std::string> > seedOptsMap;
 
-  // Enum for seed cleaning options
-  enum cleanOpts { noCleaning, cleanSeedsN2, cleanSeedsPure, cleanSeedsBadLabel };
-  typedef std::map<std::string, std::pair<cleanOpts, std::string> > cleanOptsMap;
-
-  // Enum for cmssw matching options
-  enum matchOpts { trkParamBased, hitBased, labelBased };
-  typedef std::map<std::string, std::pair<matchOpts, std::string> > matchOptsMap;
-
   //------------------------------------------------------------------------------
 
   namespace Config {
@@ -98,47 +90,19 @@ namespace mkfit {
     constexpr float seed_z0cut = beamspotZ * 3.0f;   // 3cm
     constexpr float seed_z1cut = hitposerrZ * 3.6f;  // 3.6 mm --> to match efficiency from chi2cut
     constexpr float seed_d0cut = 0.5f;               // 5mm
-    extern bool cf_seeding;
 
     // config for seeding as well... needed bfield
     constexpr float maxCurvR = (100 * minSimPt) / (Const::sol * Bfield);  // in cm
 
-    // Config for Conformal fitter --> these change depending on inward/outward, which tracks used (MC vs reco), geometry, layers used, track params generated...
-    // parameters for layers 0,4,9
-    constexpr float blowupfit = 10.0;
-    constexpr float ptinverr049 =
-        0.0078;  // 0.0075; // errors used for MC only fit, straight from sim tracks, outward with simple geometry
-    constexpr float phierr049 = 0.0017;    // 0.0017;
-    constexpr float thetaerr049 = 0.0033;  // 0.0031;
-    // parameters for layers 0,1,2 --> with "real seeding", fit is outward by definition, with poly geo
-    constexpr float ptinverr012 = 0.12007;  // 0.1789;  -->old values from only MC seeds
-    constexpr float phierr012 = 1.0;        // found empirically 0.00646; // 0.0071
-    constexpr float thetaerr012 = 0.2;      // also found empirically 0.01366; // 0.0130;
-
-    // config on fitting
-    extern bool cf_fitting;
-
     extern bool mtvLikeValidation;
     extern bool mtvRequireSeeds;
-    // Selection of simtracks from CMSSW. Used in Event::clean_cms_simtracks() and MkBuilder::prep_cmsswtracks()
+    // Selection of simtracks from CMSSW. Used in StdSeq::prep_simtracks().
     extern int cmsSelMinLayers;
 
     // config on validation
     extern int nMinFoundHits;
-    constexpr float minCMSSWMatchChi2[6] = {100, 100, 50, 50, 30, 20};
-    constexpr float minCMSSWMatchdPhi[6] = {0.2, 0.2, 0.1, 0.05, 0.01, 0.005};
     extern bool quality_val;
-    extern bool sim_val_for_cmssw;
-    extern bool sim_val;
-    extern bool cmssw_val;
-    extern bool fit_val;
-    extern bool readSimTrackStates;  // need this to fill pulls
-    extern bool readSimHitStates;    // per-sim-hit truth states, see SimHitState
-    extern bool inclusiveShorts;
-    extern bool keepHitInfo;
-    extern bool tryToSaveSimInfo;
-    extern matchOpts cmsswMatchingFW;
-    extern matchOpts cmsswMatchingBK;
+    extern bool readSimHitStates;  // per-sim-hit truth states, see SimHitState
 
     // config on dead modules
     extern bool useDeadModules;
@@ -148,7 +112,6 @@ namespace mkfit {
 
     // seed options
     extern seedOpts seedInput;
-    extern cleanOpts seedCleaning;
     extern bool readCmsswTracks;
 
     extern bool dumpForPlots;

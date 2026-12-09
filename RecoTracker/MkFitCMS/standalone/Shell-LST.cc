@@ -439,6 +439,10 @@ namespace mkfit {
 
       builder.endBkwSearch();
 
+      // The propagation to the PCA, after the backward search.
+      // propagateToPCA() returns at once without --include-pca (PropagationConfig::propagate_to_pca).
+      builder.propagateToPCA();
+
       builder.export_best_comb_cands(out_tracks, false /*true*/); // do not remove missing hits
 
       ctx.ev->candidateTracks_ = ctx.tracks; // For quality-val and tracing
@@ -733,13 +737,14 @@ namespace mkfit {
       // a prior within 3-4 hits anyway (measured: the bkfit error-scale scan is
       // flat over 1 .. 1e4).
       {
-        SMatrixSym66 &e = seed.errors_nc();
+        SMatrixSym66 e;   // CCS; mkFit's tracks hold curvilinear errors
         for (int a = 0; a < 6; ++a) for (int b = 0; b <= a; ++b) e(a,b) = 0.0f;
         const float sp = 1.0e-3f;             // 10 um on each position
         const float sa = 1.0e-4f;             // 0.1 mrad on each angle
         e(0,0) = e(1,1) = e(2,2) = sp*sp;
         e(3,3) = 1.0e-4f * st.invpT() * st.invpT();   // 1 % on 1/pT
         e(4,4) = e(5,5) = sa*sa;
+        seed.state_nc().setErrorsFromCCS(e);
       }
       for (int i = 0; i < n_seed_hits; ++i) seed.addHitIdx(hots[i], 0.0f);
       seed.setLabel(is);
@@ -916,7 +921,7 @@ namespace mkfit {
   //
   // Intended for a sample with ordinary CMSSW iteration seeds, e.g.
   //   ./mkFit --input-file .../ntuple_ttbar_PU-p2.bin --geom CMS-phase2
-  //     --seed-input cmssw --seed-cleaning n2 --build-mimi --build-mimi-v2p2
+  //     --seed-input cmssw --build-mimi --build-mimi-v2p2
   //     --num-iters-cmssw 1 --num-events 10 --shell
   //     --shell-command "gROOT->SetBatch(kTRUE)"
   //     --shell-command 's.TraceFwdSearch(10, "fwd", 4)'

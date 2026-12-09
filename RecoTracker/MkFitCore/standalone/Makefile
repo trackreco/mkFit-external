@@ -61,8 +61,7 @@ all: ${TGTS}
 # Begin Matriplex
 
 auto-matriplex:
-### Matriplex auto-generated fragments are included in source.
-###	${MAKE} -f ${CORE_DIR}/src/Matriplex auto && touch $@
+### The generated Matriplex fragments (.ah) are in the core sources; Matriplex/Makefile regenerates them.
 	touch $@
 
 AUTO_TGTS += auto-matriplex
@@ -78,7 +77,6 @@ endif
 clean-local:
 	-rm -f ${TGTS} *.d *.o *.om *.so
 	-rm -f ${ROOTDF_DICT_CC} auto-matriplex main.dSYM
-	-rm -f plotting/*.so plotting/*.d plotting/*.pcm
 
 clean: clean-local
 

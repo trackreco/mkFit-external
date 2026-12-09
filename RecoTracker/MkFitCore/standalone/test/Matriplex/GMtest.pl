@@ -1,6 +1,7 @@
 #!/usr/bin/perl
 
-use lib "..";
+use FindBin;
+use lib "$FindBin::Bin/../../Matriplex";
 
 use GenMul;
 

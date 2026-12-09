@@ -793,6 +793,7 @@ int main(int argc, char* argv[]) {
 
       SVector3 pos(sim_prodx, sim_prody, sim_prodz);
       SVector3 mom(sim_px->at(isim), sim_py->at(isim), sim_pz->at(isim));
+      // A placeholder covariance in Cartesian coordinates, taken to CCS and stored curvilinear.
       SMatrixSym66 err;
       err.At(0, 0) = sim_prodx * sim_prodx;
       err.At(1, 1) = sim_prody * sim_prody;
@@ -800,8 +801,10 @@ int main(int argc, char* argv[]) {
       err.At(3, 3) = sim_px->at(isim) * sim_px->at(isim);
       err.At(4, 4) = sim_py->at(isim) * sim_py->at(isim);
       err.At(5, 5) = sim_pz->at(isim) * sim_pz->at(isim);
-      TrackState state(sim_q->at(isim), pos, mom, err);
+      TrackState state(sim_q->at(isim), pos, mom, SMatrixSym55());
+      const SMatrix66 jacCart2CCS = state.jacobianCartesianToCCS(mom.At(0), mom.At(1), mom.At(2));
       state.convertFromCartesianToCCS();
+      state.setErrorsFromCCS(ROOT::Math::Similarity(jacCart2CCS, err));
       //create track: store number of reco hits in place of track chi2; fill hits later
       //              set label to be its own index in the output file
       Track track(state, float(nlay), simTracks_.size(), 0, nullptr);
@@ -940,7 +943,8 @@ int main(int argc, char* argv[]) {
       //if (see_pt->at(is)<0.5 || fabs(see_eta->at(is))>0.8) continue;//select seed in acceptance
       SVector3 pos = SVector3(see_stateTrajGlbX->at(is), see_stateTrajGlbY->at(is), see_stateTrajGlbZ->at(is));
       SVector3 mom = SVector3(see_stateTrajGlbPx->at(is), see_stateTrajGlbPy->at(is), see_stateTrajGlbPz->at(is));
-      SMatrixSym66 err;
+      SMatrixSym66 err;     // Cartesian
+      SMatrixSym55 errCurv;  // curvilinear
       if (hasCartCov) {
         err.At(0, 0) = see_stateCcov00->at(is);
         err.At(0, 1) = see_stateCcov01->at(is);
@@ -969,13 +973,16 @@ int main(int argc, char* argv[]) {
         auto vCovP = vCov.begin();
         for (int i = 0; i < 5; ++i)
           for (int j = 0; j <= i; ++j)
-            err.At(i, j) = *(vCovP++);
+            errCurv.At(i, j) = *(vCovP++);
       }
-      TrackState state(see_q->at(is), pos, mom, err);
-      if (hasCartCov)
+      TrackState state(see_q->at(is), pos, mom, errCurv);
+      if (hasCartCov) {
+        const SMatrix66 jacCart2CCS = state.jacobianCartesianToCCS(mom.At(0), mom.At(1), mom.At(2));
         state.convertFromCartesianToCCS();
-      else
+        state.setErrorsFromCCS(ROOT::Math::Similarity(jacCart2CCS, err));
+      } else {
         state.convertFromGlbCurvilinearToCCS();
+      }
       Track track(state, 0, seedSimIdx[is], 0, nullptr);
       track.setAlgorithm(isAlgo);
       auto const& hTypes = see_hitType->at(is);
@@ -1069,7 +1076,7 @@ int main(int argc, char* argv[]) {
       float dzErr2 = trk_dzErr->at(ir);
       dzErr2 *= dzErr2;
       float dzErrF2 = trk_dzErr->at(ir) * (pt * pz / p2);
-      dzErr2 *= dzErr2;
+      dzErrF2 *= dzErrF2;
       err.At(0, 0) = dxyErr2 * sP * sP + dzErrF2 * cP * cP;
       err.At(0, 1) = -dxyErr2 * cP * sP + dzErrF2 * cP * sP;
       err.At(1, 1) = dxyErr2 * cP * cP + dzErrF2 * sP * sP;
@@ -1081,7 +1088,8 @@ int main(int argc, char* argv[]) {
       err.At(5, 5) = std::pow(trk_lambdaErr->at(ir), 2);
       SVector3 pos = SVector3(trk_refpoint_x->at(ir), trk_refpoint_y->at(ir), trk_refpoint_z->at(ir));
       SVector3 mom = SVector3(1.f / pt, phi, M_PI_2 - trk_lambda->at(ir));
-      TrackState state(trk_q->at(ir), pos, mom, err);
+      TrackState state(trk_q->at(ir), pos, mom, SMatrixSym55());
+      state.setErrorsFromCCS(err);
       Track track(state, trk_nChi2->at(ir), trk_seedIdx->at(ir), 0, nullptr);  //hits are filled later
       track.setAlgorithm(TrackAlgorithm(trk_originalAlgo->at(ir)));
       auto const& hTypes = trk_hitType->at(ir);

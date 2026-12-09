@@ -41,7 +41,7 @@ export LD_LIBRARY_PATH=.:${LD_LIBRARY_PATH}
 ./mkFit --cmssw-n2seeds --input-file /data2/slava77/samples/2021/11834.0_TTbar_14TeV+2021/AVE_50_BX01_25ns/memoryFile.fv6.default.211008-c6b7c67.bin --read-cmssw-tracks --build-mimi --num-iters-cmssw 9 --backward-fit --num-events 100 --quality-val --num-thr 32 --num-thr-ev 8
 
 # phase2 initialStep test
-./mkFit --input-file /data2/slava77/analysis/CMSSW_12_4_0-mkFit/work/18f4388/39634.0_TTbar_14TeV+2026D88PU/memoryFile.fv7.clean.writeAll.recT.allSeeds.220712-703c46d.bin  --geom CMS-phase2 --seed-input cmssw --seed-cleaning n2 --build-mimi --num-iters-cmssw 1 --num-events 100 --quality-val
+./mkFit --input-file /data2/slava77/analysis/CMSSW_12_4_0-mkFit/work/18f4388/39634.0_TTbar_14TeV+2026D88PU/memoryFile.fv7.clean.writeAll.recT.allSeeds.220712-703c46d.bin  --geom CMS-phase2 --seed-input cmssw --build-mimi --num-iters-cmssw 1 --num-events 100 --quality-val
 
 # binary file maker
  ./writeMemoryFile  --input ~/mnt/phi3-slash/ceph/cms/store/user/slava77/CMSSW_11_2_0_mkFit/work/24feee2/2021/10muPt0p2to1HS/trackingNtuple.root --output 10mu-lowpT-1000.bin  --maxevt 1000 --write-rec-tracks
@@ -49,16 +49,6 @@ export LD_LIBRARY_PATH=.:${LD_LIBRARY_PATH}
 # JSON default dumper
 ./mkFit --json-save-iterations mkfit-phase1-%s.json --geom CMS-phase1 --num-events 0
 ./mkFit --json-save-iterations mkfit-phase2-%s.json --geom CMS-phase2 --num-events 0
-
-# Validation in standalone/
-SA_PATH=<path-to>/RecoTracker/MkFitCore/standalone
-ln -s ${SA_PATH}/plotting .
-ln -s ${SA_PATH}/val_scripts .
-ln -s ${SA_PATH}/web .
-ln -s ${SA_PATH}/xeon_scripts .
-# Note the last argument, this is for phase2
-val_scripts/validation-cmssw-benchmarks-multiiter.sh forPR --mtv-like-val TTbar_phase2
-web/collectBenchmarks-multi.sh <dir-name> forPR
 ```
 Up to date samples for running standalone are listed below (tracking ntuples and step1/step2 files can be found in the same folder):
 
@@ -72,6 +62,16 @@ Up to date samples for running standalone are listed below (tracking ntuples and
 /ceph/cms/store/user/legianni/generate-phase1/10mu-phase1-newgeom/ntuple_pt1to1000_*.bin
 /ceph/cms/store/user/legianni/generate-phase1/ttbar-phase1-newgeom/ntuple_ttbar_PU.bin
 ```
+
+## Benchmarks
+
+The benchmark and validation suite of the standalone (`xeon_scripts/`, `web/`, `plotting/`, `val_scripts/`) was
+removed. mkFit has changed a lot since it was written: studies now use the trace with its RDF analyses and the probes
+of the shell, below, much of it with AI assistance, and the physics performance is measured with MTV in CMSSW. The
+suite also ran on machines and samples that are no longer available. Its scaling measurements (threads, multiple
+events in flight, vector width) are still needed and await a new suite.
+[RecoTracker/MkFitCore/standalone/README_benchmark_suite_removed.md](RecoTracker/MkFitCore/standalone/README_benchmark_suite_removed.md)
+lists what it held, what it measured, and how to get it from the history.
 
 ## Probes, knobs and tracing
 

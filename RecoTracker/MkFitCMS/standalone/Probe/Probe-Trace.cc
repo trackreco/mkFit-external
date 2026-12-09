@@ -101,19 +101,24 @@ namespace mkfit {
     std::vector<ProbeSearchMiss> g_sm;
     std::vector<ProbeCovStep>    g_cs;
 
-    // Project a 6x6 CCS covariance onto the search's own coordinates. Reading
-    // err(2,2) as "sigma_q" is only right in the barrel; in the endcap q is r
-    // and needs the full transverse block.
+    // The state's errors in the search's own coordinates on the layer surface
+    // (TrackErrCCS): the barrel cylinder through the state's point, normal
+    // (x, y, 0), where q = z; the endcap disk, normal (0, 0, 1), where q = r;
+    // and the azimuth of the position.
     [[maybe_unused]] void project_sigma(const mkfit::TrackState &ts, bool barrel,
                                         float &sig_q, float &sig_phi) {
       const double x = ts.parameters[0], y = ts.parameters[1];
-      const double r2 = x*x + y*y;
-      const double exx = ts.errors.At(0,0), eyy = ts.errors.At(1,1), exy = ts.errors.At(0,1);
-      sig_q = barrel ? (float) std::sqrt(std::max(0.0, (double) ts.errors.At(2,2)))
-                     : (r2 > 0 ? (float) std::sqrt(std::max(0.0,
-                         (x*x*exx + 2*x*y*exy + y*y*eyy) / r2)) : -1.f);
-      sig_phi = r2 > 0 ? (float) std::sqrt(std::max(0.0,
-                  (y*y*exx - 2*x*y*exy + x*x*eyy) / (r2*r2))) : -1.f;
+      const double r2 = x * x + y * y;
+      if (r2 <= 0) {
+        sig_q = sig_phi = -1.f;
+        return;
+      }
+      const mkfit::TrackErrCCS e = ts.errCCS(barrel ? mkfit::SVector3(x, y, 0) : mkfit::SVector3(0, 0, 1));
+      const double exx = e(0, 0), eyy = e(1, 1), exy = e(0, 1);
+      // A covariance that is not positive semi-definite can give a negative variance: clamped at zero.
+      sig_q = barrel ? (float)std::sqrt(std::max(0.0, (double)e(2, 2)))
+                     : (float)std::sqrt(std::max(0.0, (x * x * exx + 2 * x * y * exy + y * y * eyy) / r2));
+      sig_phi = (float)std::sqrt(std::max(0.0, (y * y * exx - 2 * x * y * exy + x * x * eyy) / (r2 * r2)));
     }
     int g_sh_evt = -1;
   }
@@ -702,17 +707,18 @@ namespace mkfit {
       // which is PSD of rank <= 2 for a 2-D measurement. Same content, no H, no
       // P^-1, and well conditioned. Whitened by P's own diagonal so the
       // eigenvalues are dimensionless -- a congruence, so rank and inertia,
-      // which are the only things read here, are unchanged.
-      double sc[6];
+      // which are the only things read here, are unchanged. The states hold the
+      // curvilinear 5x5 (see TrackState), the same content as the CCS 6x6.
+      double sc[5];
       bool okp = true;
-      for (int i = 0; i < 6; ++i) {
+      for (int i = 0; i < 5; ++i) {
         const double d = ku.propagated_state.errors.At(i,i);
         if (!(d > 0)) { okp = false; break; }
         sc[i] = 1.0 / std::sqrt(d);
       }
       if (!okp) { ++g_ki.n_singular; continue; }
-      TMatrixDSym D(6);
-      for (int i = 0; i < 6; ++i)
+      TMatrixDSym D(5);
+      for (int i = 0; i < 5; ++i)
         for (int j = 0; j <= i; ++j) {
           const double v = ((double) ku.propagated_state.errors.At(i,j) -
                             (double) ku.updated_state.errors.At(i,j)) * sc[i] * sc[j];
@@ -720,12 +726,12 @@ namespace mkfit {
         }
       g_ki.cond.push_back(1.0);   // not used in this form
       TMatrixDSymEigen eig(D);
-      TVectorD ev6 = eig.GetEigenValues();              // descending
-      std::vector<double> e(6);
-      for (int i = 0; i < 6; ++i) e[i] = ev6[i];
+      TVectorD ev5 = eig.GetEigenValues();              // descending
+      std::vector<double> e(5);
+      for (int i = 0; i < 5; ++i) e[i] = ev5[i];
       std::sort(e.begin(), e.end(), std::greater<double>());
       g_ki.l1.push_back(e[0]); g_ki.l2.push_back(e[1]); g_ki.l3.push_back(e[2]);
-      g_ki.neg.push_back(e[5]);
+      g_ki.neg.push_back(e[4]);
       g_ki.layer.push_back(hm.layer);
       ++g_ki.n;
     }

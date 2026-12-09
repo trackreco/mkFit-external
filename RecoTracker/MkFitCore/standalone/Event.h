@@ -4,7 +4,8 @@
 #include "RecoTracker/MkFitCore/interface/Config.h"
 #include "RecoTracker/MkFitCore/interface/Track.h"
 #include "RecoTracker/MkFitCore/interface/BeamSpot.h"
-#include "Validation.h"
+#include "RecoTracker/MkFitCore/standalone/ConfigStandalone.h"
+#include "RecoTracker/MkFitCore/standalone/TrackExtra.h"
 
 #ifdef MKFIT_TRACE
 #include "RecoTracker/MkFitCore/standalone/DataFormats/RntStructs.h"
@@ -77,11 +78,8 @@ namespace mkfit {
   class Event {
   public:
     explicit Event(int evtID, int nLayers);
-    Event(Validation &v, int evtID, int nLayers);
 
     void reset(int evtID);
-    void validate();
-    void printStats(const TrackVec &, TrackExtraVec &);
 
     int evtID() const { return evtID_; }
     void resetLayerHitMap(bool resetSimHits);
@@ -89,24 +87,20 @@ namespace mkfit {
     void write_out(DataFile &data_file);
     void read_in(DataFile &data_file, FILE *in_fp = 0);
     int write_tracks(FILE *fp, const TrackVec &tracks);
-    int read_tracks(FILE *fp, TrackVec &tracks, bool skip_reading = false);
+    // format_version: of the data file; before 10 the tracks have CCS errors, converted to curvilinear here.
+    int read_tracks(FILE *fp, TrackVec &tracks, bool skip_reading, int format_version);
 
     void setInputFromCMSSW(std::vector<HitVec> hits, TrackVec seeds);
 
     int use_seeds_from_cmsswtracks();  //special mode --> use only seeds which generated cmssw reco track
-    int clean_cms_simtracks();
     int clean_cms_seedtracks(
         TrackVec *seed_ptr = nullptr);    //operates on seedTracks_; returns the number of cleaned seeds
     int clean_cms_seedtracks_badlabel();  //operates on seedTracks_, removes those with label == -1;
     void relabel_bad_seedtracks();
-    void relabel_cmsswtracks_from_seeds();
 
-    int select_tracks_iter(unsigned int n = 0);  //for cmssw input
 
     void fill_hitmask_bool_vectors(int track_algo, std::vector<std::vector<bool>> &layer_masks);
     void fill_hitmask_bool_vectors(std::vector<int> &track_algo_vec, std::vector<std::vector<bool>> &layer_masks);
-
-    Validation &validation_;
 
     // For seed access in deep data dumpers.
     struct SimInfoFromHits {
@@ -171,9 +165,6 @@ namespace mkfit {
 
     TrackVec simTracks_, seedTracks_, candidateTracks_, fitTracks_;
     TrackVec cmsswTracks_;
-    // validation sets these, so needs to be mutable
-    mutable TrackExtraVec simTracksExtra_, seedTracksExtra_, candidateTracksExtra_, fitTracksExtra_;
-    mutable TrackExtraVec cmsswTracksExtra_;
 
     TSVec simTrackStates_;
     // Truth state per SIM HIT, indexed by mcHitID (parallel to simHitsInfo_).
@@ -314,7 +305,9 @@ namespace mkfit {
 
   struct DataFileHeader {
     int f_magic = 0xBEEF;
-    int f_format_version = 9;  //v9 adds f_geom_version; v8 added ES_SimHitStates
+    // Format versions: v10 curvilinear track errors (TrackState holds an SMatrixSym55); v9 added f_geom_version;
+    // v8 added ES_SimHitStates. DataFile::openRead() accepts v7 to v10; the CCS errors of v7 to v9 are converted.
+    int f_format_version = 10;
     int f_sizeof_track = sizeof(Track);
     int f_sizeof_hit = sizeof(Hit);
     int f_sizeof_hot = sizeof(HitOnTrack);
@@ -323,29 +316,19 @@ namespace mkfit {
 
     int f_extra_sections = 0;
 
-    // ---- everything above is the v7/v8 header, byte for byte ----
-    // New fields go BELOW, and openRead() reads the prefix first and the rest
-    // only for versions that have it; a blind sizeof-sized fread would swallow
-    // event data from an older file.
+    // The fields above are the v7/v8 header. Later fields go below; openRead() reads size_of_version() bytes.
 
-    // Identity of the geometry this sample was written against, copied from the
-    // geometry binary's own stamp by writeMemoryFile. Empty means the file
-    // predates the stamp. This is the thing whose absence let two 2024 samples
-    // pass every check while sitting 0.26 cm off their own module planes.
+    // The stamp of the geometry the sample was written against (writeMemoryFile); empty in v7/v8 files.
     static constexpr int s_geom_version_size = 64;
     char f_geom_version[s_geom_version_size] = {0};
 
     DataFileHeader() = default;
 
-    // Size of the v7/v8 header: 7 ints through f_n_events, plus f_extra_sections.
+    // Size of the v7/v8 header: the 8 ints above.
     static constexpr size_t s_v8_size = 8 * sizeof(int);
 
-    // Header size ON FILE for a given format version. Magic and version are the
-    // first two ints of the file precisely so this can be asked before anything
-    // else is read; every future growth adds a case here and nothing else in the
-    // reader has to know. Never use sizeof(DataFileHeader) for this -- that is
-    // the CURRENT version's size, and using it both over-reads an older file's
-    // header and seeks past its first event.
+    // Header size on file for format version v; magic and version come first so that it is known before the rest
+    // is read. sizeof(DataFileHeader) is the size of the current version only.
     static constexpr size_t size_of_version(int v) {
       return v >= 9 ? s_v8_size + s_geom_version_size : s_v8_size;
     }

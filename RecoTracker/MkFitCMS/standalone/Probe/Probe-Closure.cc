@@ -48,6 +48,29 @@ namespace mkfit {
   namespace {
 
     // ----------------------------------------------------------------------
+    // The plane steps work on curvilinear track errors; the covariances of
+    // these probes are CCS (x, y, z, 1/pT, phi, theta). Converted at the ends,
+    // so the probes test the propagator and the chi2 that mkFit runs.
+    void propagate_to_plane_ccs(const MPlexLS &inErr, const MPlexLV &inPar, const MPlexQI &inChg,
+                                const MPlexHV &plPnt, const MPlexHV &plNrm, MPlexLS &outErr,
+                                MPlexLV &outPar, MPlexQI &outFailFlag, const PropagationFlags &pf) {
+      MPlex5S ec_in, ec_out;
+      convertErrCCSToCurv(inErr, inPar, inChg, ec_in);
+      propagateHelixToPlaneMPlex(ec_in, inPar, inChg, plPnt, plNrm, ec_out, outPar, outFailFlag, NN, pf, nullptr);
+      convertErrCurvToCCS(ec_out, outPar, inChg, outErr);
+    }
+
+    void chi2_on_plane_ccs(const MPlexLS &psErr, const MPlexLV &psPar, const MPlexQI &inChg,
+                           const MPlexHS &msErr, const MPlexHV &msPar, const MPlexHV &plNrm,
+                           const MPlexHV &plDir, const MPlexHV &plPnt, MPlexQF &outChi2) {
+      MPlex5S ec, dummy_err;
+      MPlexLV dummy_par;
+      convertErrCCSToCurv(psErr, psPar, inChg, ec);
+      kalmanOperationPlaneLocal(KFO_Calculate_Chi2, ec, psPar, inChg, msErr, msPar, plNrm, plDir, plPnt,
+                                dummy_err, dummy_par, outChi2, NN);
+    }
+
+    // ----------------------------------------------------------------------
     // Exact uniform-B helix from a production vertex, parametrized by signed
     // 3D path length s. This is the TRUTH: it defines where the planes are,
     // and nothing in it comes from the code under test.
@@ -367,11 +390,11 @@ namespace mkfit {
                 // rank-5 degeneracy the real code always carries. Needed for
                 // the covariance closure, harmless for the position one.
                 MPlexLS eA, eB, eC;  MPlexLV pA, pB_, pC;  MPlexQI fA{0}, fB{0}, fC{0};
-                propagateHelixToPlaneMPlex(e0, p0, q_, mpA, mnA, eA, pA, fA, NN, pf, nullptr);
+                propagate_to_plane_ccs(e0, p0, q_, mpA, mnA, eA, pA, fA, pf);
                 // Leg A -> B: the step under test.
-                propagateHelixToPlaneMPlex(eA, pA, q_, mpB, mnB, eB, pB_, fB, NN, pf, nullptr);
+                propagate_to_plane_ccs(eA, pA, q_, mpB, mnB, eB, pB_, fB, pf);
                 // Leg B -> A': the return, onto the same well-conditioned plane A.
-                propagateHelixToPlaneMPlex(eB, pB_, q_, mpA, mnA, eC, pC, fC, NN, pf, nullptr);
+                propagate_to_plane_ccs(eB, pB_, q_, mpA, mnA, eC, pC, fC, pf);
 
                 c.fail_oa = fA.constAt(0, 0, 0);
                 c.fail_ab = fB.constAt(0, 0, 0);
@@ -535,7 +558,7 @@ namespace mkfit {
       MPlexLV p0, pB;  MPlexLS e0, eB;  MPlexQI q_, fB;  MPlexHV mp, mn;
       fill_lanes(p0, parA);  fill_lanes_sym(e0, covA);
       fill_lanes_q(q_, h.chg);  fill_lanes_hv(mp, plp);  fill_lanes_hv(mn, pln);
-      propagateHelixToPlaneMPlex(e0, p0, q_, mp, mn, eB, pB, fB, NN, pf, nullptr);
+      propagate_to_plane_ccs(e0, p0, q_, mp, mn, eB, pB, fB, pf);
       if (fB.constAt(0, 0, 0) != 0) { out.push_back(v); continue; }
       float parB[6], covB[21];
       read_lane0(pB, eB, parB, covB);
@@ -594,7 +617,7 @@ namespace mkfit {
           }
           for (int i = 0; i < 6; ++i) ps(n, i, 0) = smp[n][i];
         }
-        propagateHelixToPlaneMPlex(es, ps, q_, mp, mn, eo, po, fs, NN, pf, nullptr);
+        propagate_to_plane_ccs(es, ps, q_, mp, mn, eo, po, fs, pf);
         for (int n = 0; n < nlane; ++n) {
           if (fs.constAt(n, 0, 0) != 0) { ++n_fail; continue; }
           std::array<double,6> a;
@@ -762,7 +785,7 @@ namespace mkfit {
             const auto &a = acc[std::min(base + n, acc.size() - 1)];
             for (int i = 0; i < 3; ++i) mv(n, i, 0) = (float)a[i];
           }
-          kalmanComputeChi2Plane(pe, pp, q_, me, mv, nn, dd, pt3, c2, NN);
+          chi2_on_plane_ccs(pe, pp, q_, me, mv, nn, dd, pt3, c2);
           for (size_t n = 0; n < nlane; ++n) {
             const float c = c2.constAt(n, 0, 0);
             // NOT std::isfinite: -Ofast implies -ffinite-math-only, under

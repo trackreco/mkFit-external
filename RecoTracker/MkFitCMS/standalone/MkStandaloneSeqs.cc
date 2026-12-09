@@ -31,24 +31,6 @@ namespace mkfit {
       eoh.setBeamSpot(ev.beamSpot_);
     }
 
-    void handle_duplicates(Event *) {
-      /*
-      // Mark tracks as duplicates; if within CMSSW, remove duplicate tracks from fit or candidate track collection
-      if (Config::removeDuplicates) {
-        if (Config::quality_val || Config::sim_val || Config::cmssw_val) {
-          clean_duplicates(event->candidateTracks_);
-          if (Config::backwardFit)
-            clean_duplicates(event->fitTracks_);
-        }
-        // For the MEIF benchmarks and the stress tests, no validation flags are set so we will enter this block
-        else {
-          // Only care about the candidate tracks here; no need to run the duplicate removal on both candidate and fit tracks
-          clean_duplicates(event->candidateTracks_);
-        }
-      }
-      */
-    }
-
     //=========================================================================
     // Random stuff
     //=========================================================================
@@ -250,67 +232,16 @@ namespace mkfit {
     }
 
     //------------------------------------------------------------------------------
-    // Root validation
+    // Sim-track findability
     //------------------------------------------------------------------------------
 
-    void root_val_dumb_cmssw(Event *event) {
-      // get labels correct first
-      event->relabel_bad_seedtracks();
-      event->relabel_cmsswtracks_from_seeds();
-
-      //collection cleaning
-      if (Config::nItersCMSSW > 0)
-        event->select_tracks_iter(Config::nItersCMSSW);
-
-      // set the track collections to each other
-      event->candidateTracks_ = event->cmsswTracks_;
-      event->fitTracks_ = event->candidateTracks_;
-
-      // prep the tracks + extras
-      prep_simtracks(event);
-      prep_recotracks(event);
-
-      // validate
-      event->validate();
-    }
-
-    void root_val(Event *event) {
-      // score the tracks
-      score_tracks(event->seedTracks_);
-      score_tracks(event->candidateTracks_);
-
-      // deal with fit tracks
-      if (Config::backwardFit) {
-        score_tracks(event->fitTracks_);
-      } else
-        event->fitTracks_ = event->candidateTracks_;
-
-      // sort hits + make extras, align if needed
-      prep_recotracks(event);
-      if (Config::cmssw_val)
-        prep_cmsswtracks(event);
-
-      // validate
-      event->validate();
-    }
-
-    void prep_recotracks(Event *event) {
-      // seed tracks extras always needed
-      if (Config::sim_val || Config::sim_val_for_cmssw) {
-        prep_tracks(event, event->seedTracks_, event->seedTracksExtra_, true);
-      } else if (Config::cmssw_val)  // seed tracks are not validated, labels used for maps --> do NOT align index and labels!
-      {
-        prep_tracks(event, event->seedTracks_, event->seedTracksExtra_, false);
-      }
-
-      // make extras + align index == label() for candidate tracks
-      prep_tracks(event, event->candidateTracks_, event->candidateTracksExtra_, true);
-      prep_tracks(event, event->fitTracks_, event->fitTracksExtra_, true);
-    }
-
     void prep_simtracks(Event *event) {
-      // First prep sim tracks to have hits sorted, then mark unfindable if too short
-      prep_reftracks(event, event->simTracks_, event->simTracksExtra_, false);
+      // First mark unfindable if too short
+      for (auto &track : event->simTracks_) {
+        const int nlyr = track.nUniqueLayers();
+        if (nlyr < Config::cmsSelMinLayers)
+          track.setNotFindable();
+      }
 
       // Now, make sure sim track shares at least four hits with a single cmssw seed.
       // This ensures we factor out any weakness from CMSSW
@@ -335,7 +266,6 @@ namespace mkfit {
       }
 
       // Then, loop over sim tracks, and add up how many lyrs they possess of a single seed track
-      unsigned int count = 0;
       for (auto &simtrack : event->simTracks_) {
         if (simtrack.isNotFindable())
           continue;  // skip ones we already know are bad
@@ -366,8 +296,6 @@ namespace mkfit {
             isSimSeed = true;
             if (Config::mtvRequireSeeds)
               simtrack.setAlgoint(labelAlgoMap[seedIDpair.first]);
-            if (Config::mtvRequireSeeds)
-              event->simTracksExtra_[count].addAlgo(labelAlgoMap[seedIDpair.first]);
             //break;
           }
         }
@@ -383,35 +311,6 @@ namespace mkfit {
           if (!isSimSeed)
             simtrack.setNotFindable();
         }
-        count++;
-      }
-    }
-
-    void prep_cmsswtracks(Event *event) { prep_reftracks(event, event->cmsswTracks_, event->cmsswTracksExtra_, true); }
-
-    void prep_reftracks(Event *event, TrackVec &tracks, TrackExtraVec &extras, const bool realigntracks) {
-      prep_tracks(event, tracks, extras, realigntracks);
-
-      // mark cmsswtracks as unfindable if too short
-      for (auto &track : tracks) {
-        const int nlyr = track.nUniqueLayers();
-        if (nlyr < Config::cmsSelMinLayers)
-          track.setNotFindable();
-      }
-    }
-
-    void prep_tracks(Event *event, TrackVec &tracks, TrackExtraVec &extras, const bool realigntracks) {
-      for (size_t i = 0; i < tracks.size(); i++) {
-        extras.emplace_back(tracks[i].label());
-      }
-      if (realigntracks)
-        event->validation_.alignTracks(tracks, extras, false);
-    }
-
-    void score_tracks(TrackVec &tracks) {
-      auto score_func = IterationConfig::get_track_scorer("default");
-      for (auto &track : tracks) {
-        track.setScore(getScoreCand(score_func, track));
       }
     }
 
