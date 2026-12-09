@@ -61,8 +61,7 @@ all: ${TGTS}
 # Begin Matriplex
 
 auto-matriplex:
-### Matriplex auto-generated fragments are included in source.
-###	${MAKE} -f ${CORE_DIR}/src/Matriplex auto && touch $@
+### The generated Matriplex fragments (.ah) are in the core sources; Matriplex/Makefile regenerates them.
 	touch $@
 
 AUTO_TGTS += auto-matriplex
