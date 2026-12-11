@@ -7,6 +7,57 @@ CMSSW packages RecoTracker/MkFitCore and RecoTracker/MkFitCMS.
 
 2. Extract of SMatrix package from ROOT
 
+## The branches `v2p2-bench-trace`
+
+Branch `v2p2-bench-trace` of this repository goes with branch `v2p2-bench-trace` of trackreco/cmssw. They started on
+2026-12-10 from trackreco/mkFit-external#16 (038cfed) and trackreco/cmssw#208 (4bd6e69) and may take later changes of
+those PRs. Added on top:
+- cmssw: the duplicate cleaners compare two tracks also when their labels are equal. In the standalone a seed's label
+  is the index of its sim track, so the cleaners never compared the tracks of one particle.
+- mkFit-external: quality-val finds each track's seed through links recorded at the export, the seed as imported after
+  cleaning and merging. Before, it took the seed at the track's position in the event's seeds. `make` fetches the
+  phase-2 geometry in the format this code reads.
+
+Build, on a UCSD uaf (el9), tested 2026-12-11:
+```
+source /cvmfs/cms.cern.ch/cmsset_default.sh
+export SCRAM_ARCH=el9_amd64_gcc14
+cmsrel CMSSW_20_1_0_pre6
+cd CMSSW_20_1_0_pre6/src
+cmsenv
+git cms-init
+git cms-merge-topic trackreco:v2p2-bench-trace
+git cms-addpkg FWCore/Utilities
+# The release's standalone trees, replaced by the ones in this repository; configure refuses them.
+rm -rf RecoTracker/MkFitCore/standalone RecoTracker/MkFitCMS/standalone
+cd ../..
+git clone -b v2p2-bench-trace git@github.com:trackreco/mkFit-external.git
+mkdir standalone
+cd standalone
+../mkFit-external/configure $CMSSW_BASE/src
+make WITH_ROOT=1 -j 16
+```
+
+`make` downloads the geometry `CMS-phase2.bin`, the D121 dump `CMS-phase2.bin-v8-Run4D121` (md5 bb0b2217...). The
+samples are in `/ceph/cms/store/user/matevz/mkfit/D121-2026-09/`: `ttbar-PU200-D121-C22-100ev.bin`,
+`ttbar-noPU-D121-C22-100ev.bin`, and `ttbar-PU200-D121-C22-100ev-rt.bin` with the CMSSW tracks for
+`--read-cmssw-tracks`. The geometry files in that directory are older formats, which this code rejects, and the
+samples in `phantoms-20261002/` go with an older geometry.
+
+Run:
+```
+export LD_LIBRARY_PATH=.:${LD_LIBRARY_PATH}
+./mkFit --geom CMS-phase2 --seed-input cmssw --num-iters-cmssw 1 \
+  --input-file /ceph/cms/store/user/matevz/mkfit/D121-2026-09/ttbar-PU200-D121-C22-100ev.bin \
+  --build-mimi --build-mimi-v2p2 --backward-fit --remove-dup --quality-val --num-events 20 --num-thr 1
+```
+The last lines, with the release's gcc 14.4.1:
+```
+found tracks=47320  in pT 10%=46575  in pT 20%=47233     no_mc_assoc=93532
+  nH >= 80% =41957  in pT 10%=41534  in pT 20%=41914
+```
+A build with gcc 16.2 gives 47322 and 41959: 10 of the 20 events differ by 1 or 2 tracks.
+
 ## Setting up standalone build
 
 `main` goes with the CMSSW code of trackreco/cmssw#197 (MkFinderV2p2, branch `mkfinder-v2p2-final-2`) and trackreco/cmssw#196 (the standalone trees removed from CMSSW), both on cms-sw master, until they are merged into cms-sw. For CMSSW from before cms-sw#52259 use the tag `pre-v2p2`.
