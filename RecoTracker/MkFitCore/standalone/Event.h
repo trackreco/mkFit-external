@@ -15,6 +15,8 @@
 
 namespace mkfit {
 
+  class EventOfCombCandidates;
+
   //==============================================================================
   // SimHitState
   //==============================================================================
@@ -165,6 +167,21 @@ namespace mkfit {
 
     TrackVec simTracks_, seedTracks_, candidateTracks_, fitTracks_;
     TrackVec cmsswTracks_;
+
+    // Where each candidate track's seed is: the seeds each iteration gave to mkFit (after cleaning and merging, as
+    // imported), and for each track in candidateTracks_ its iteration and seed_origin_index() there. Filled at each
+    // export, before the duplicate cleaner, by the drivers and the shell; quality-val reads it.
+    struct CandSeedLink {
+      int iteration;  // index into importedSeeds_
+      int seed_idx;   // seed_origin_index() in that iteration's imported seeds
+    };
+    std::vector<TrackVec> importedSeeds_;
+    std::vector<CandSeedLink> candSeedLinks_;  // parallel to candidateTracks_
+    void resetCandSeedLinks();
+    // Records one export: the iteration's imported seeds, and a link for each track just appended to
+    // candidateTracks_, one per non-empty comb candidate, in order.
+    void recordCandSeedLinks(const TrackVec &imported, const EventOfCombCandidates &eoccs);
+    const Track &importedSeedOfCand(int icand) const;
 
     TSVec simTrackStates_;
     // Truth state per SIM HIT, indexed by mcHitID (parallel to simHitsInfo_).

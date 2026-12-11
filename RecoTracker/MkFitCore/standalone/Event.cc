@@ -1,6 +1,7 @@
 #include "Event.h"
 #include "RecoTracker/MkFitCore/interface/IterationConfig.h"
 #include "RecoTracker/MkFitCore/interface/TrackerInfo.h"
+#include "RecoTracker/MkFitCore/interface/TrackStructures.h"
 
 //#define DEBUG
 #include "RecoTracker/MkFitCore/src/Debug.h"
@@ -72,6 +73,7 @@ namespace mkfit {
     candidateTracks_.clear();
     fitTracks_.clear();
     cmsswTracks_.clear();
+    resetCandSeedLinks();
     beamSpot_ = {};
 
   #ifdef MKFIT_TRACE
@@ -925,6 +927,32 @@ namespace mkfit {
   void Event::resetCurrentSeedTracks() {
     currentSeedTracks_ = nullptr;
     currentSeedSimFromHits_.clear();
+  }
+
+  void Event::resetCandSeedLinks() {
+    importedSeeds_.clear();
+    candSeedLinks_.clear();
+  }
+
+  void Event::recordCandSeedLinks(const TrackVec &imported, const EventOfCombCandidates &eoccs) {
+    const int iteration = importedSeeds_.size();
+    importedSeeds_.push_back(imported);
+    int n = 0;
+    for (int i = 0; i < eoccs.size(); ++i)
+      if (!eoccs[i].empty())
+        ++n;
+    if ((int)candidateTracks_.size() - (int)candSeedLinks_.size() != n)
+      throw std::runtime_error("Event::recordCandSeedLinks: the new candidate tracks and the comb candidates disagree");
+    for (int i = 0; i < eoccs.size(); ++i)
+      if (!eoccs[i].empty())
+        candSeedLinks_.push_back({iteration, eoccs[i].seed_origin_index()});
+  }
+
+  const Track &Event::importedSeedOfCand(int icand) const {
+    if (icand < 0 || icand >= (int)candSeedLinks_.size())
+      throw std::runtime_error("Event::importedSeedOfCand: no seed link for this candidate track");
+    const CandSeedLink &l = candSeedLinks_[icand];
+    return importedSeeds_[l.iteration][l.seed_idx];
   }
 
   // The following functions are needed for mkFit@HLT phase2 (and maybe beyond)

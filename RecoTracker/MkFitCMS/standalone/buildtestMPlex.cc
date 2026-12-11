@@ -159,7 +159,9 @@ namespace mkfit {
 
     // first store candidate tracks - needed for quality_val
     ev.candidateTracks_.clear();
+    ev.resetCandSeedLinks();
     builder.export_best_comb_cands(ev.candidateTracks_);
+    ev.recordCandSeedLinks(ev.seedTracks_, builder.ref_eocc());
 
     job.switch_to_backward();
 
@@ -265,7 +267,6 @@ namespace mkfit {
 
     const bool validation_on = Config::quality_val;
 
-    TrackVec seeds_used;
     TrackVec seeds1;
 
     if (validation_on) {
@@ -341,9 +342,6 @@ namespace mkfit {
       // Print min and max size of hots vectors of CombCands.
       // builder.find_min_max_hots_size();
 
-      if (validation_on)
-        seeds_used.insert(seeds_used.end(), seeds.begin(), seeds.end());  //cleaned seeds need to be stored somehow
-
       // Pre backward-fit filtering.
       // Note -- slightly different logic than run_OneIteration as we always do nan filters for
       // export for validation.
@@ -367,6 +365,7 @@ namespace mkfit {
         for (auto &&t : tmp_tvec)
           ev.candidateTracks_.emplace_back(std::move(t));
         tmp_tvec.clear();
+        ev.recordCandSeedLinks(seeds, builder.ref_eocc());
       }
 
       job.switch_to_backward();
@@ -425,11 +424,8 @@ namespace mkfit {
     MkJob job({Config::TrkInfo, Config::ItrInfo[0], eoh, eoh.refBeamSpot()});
     builder.begin_event(&job, &ev, __func__);
 
-    if (validation_on) {
+    if (validation_on)
       StdSeq::prep_simtracks(&ev);
-      //swap for the cleaned seeds
-      ev.seedTracks_.swap(seeds_used);
-    }
 
     check_nan_n_silly_candidates(ev);
 

@@ -384,6 +384,12 @@ namespace mkfit {
 
       builder.export_best_comb_cands(out_tracks, true);
 
+      // Publish the tracks as exported, before the duplicate cleaner, with the link to each one's seed: quality-val
+      // and the trace use them (TrCandMeta::cand indexes this vector). ctx.tracks goes on to the cleaner.
+      ctx.ev->candidateTracks_ = out_tracks;
+      ctx.ev->resetCandSeedLinks();
+      ctx.ev->recordCandSeedLinks(seeds, builder.ref_eocc());
+
       if (do_remove_duplicates && itconf.m_duplicate_cleaner) {
         itconf.m_duplicate_cleaner(out_tracks, itconf, trackerInfo, eoh.refBeamSpot());
       }

@@ -125,8 +125,8 @@ namespace mkfit {
 
       // track_print(event, tkcand, "quality_process -> track_print:");
 
-      // access temp seed trk and set matching seed hits
-      const auto &seed = event->seedTracks_[itrack];
+      // The seed the track was built from, as mkFit imported it (after cleaning and merging).
+      const Track &seed = event->importedSeedOfCand(itrack);
       extra.findMatchingSeedHits(tkcand, seed, event->layerHits_);
 
       // set mcTrackID through 50% hit matching after seed
@@ -246,23 +246,25 @@ namespace mkfit {
       // Now, make sure sim track shares at least four hits with a single cmssw seed.
       // This ensures we factor out any weakness from CMSSW
 
-      // First, make a make a map of [lyr][hit idx].vector(seed trk labels)
+      // First, make a make a map of [lyr][hit idx].vector(seed indices). Seeds are keyed by their index in
+      // event->seedTracks_, not by label: in the standalone a particle's seeds share a label.
       LayIdxIDVecMapMap seedHitIDMap;
       std::map<int, int> labelNHitsMap;
       std::map<int, int> labelAlgoMap;
       std::map<int, std::vector<int>> labelSeedHitsMap;
-      for (const auto &seedtrack : event->seedTracks_) {
+      for (int iseed = 0; iseed < (int)event->seedTracks_.size(); ++iseed) {
+        const auto &seedtrack = event->seedTracks_[iseed];
         for (int ihit = 0; ihit < seedtrack.nTotalHits(); ihit++) {
           const auto lyr = seedtrack.getHitLyr(ihit);
           const auto idx = seedtrack.getHitIdx(ihit);
 
           if (lyr < 0 || idx < 0)
             continue;  // standard check
-          seedHitIDMap[lyr][idx].push_back(seedtrack.label());
-          labelSeedHitsMap[seedtrack.label()].push_back(lyr);
+          seedHitIDMap[lyr][idx].push_back(iseed);
+          labelSeedHitsMap[iseed].push_back(lyr);
         }
-        labelNHitsMap[seedtrack.label()] = seedtrack.nTotalHits();
-        labelAlgoMap[seedtrack.label()] = seedtrack.algoint();
+        labelNHitsMap[iseed] = seedtrack.nTotalHits();
+        labelAlgoMap[iseed] = seedtrack.algoint();
       }
 
       // Then, loop over sim tracks, and add up how many lyrs they possess of a single seed track

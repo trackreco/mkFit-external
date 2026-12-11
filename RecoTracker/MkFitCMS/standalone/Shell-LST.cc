@@ -446,6 +446,8 @@ namespace mkfit {
       builder.export_best_comb_cands(out_tracks, false /*true*/); // do not remove missing hits
 
       ctx.ev->candidateTracks_ = ctx.tracks; // For quality-val and tracing
+      ctx.ev->resetCandSeedLinks();
+      ctx.ev->recordCandSeedLinks(seeds, builder.ref_eocc());
 
       // Final fit
       builder.import_tracks(out_tracks);
@@ -789,13 +791,9 @@ namespace mkfit {
     // these labels, so it matters for any pull or efficiency study.
     ctx.ev->filterOutMislabeledHitsInSimTracks();
 
+    // ProcessEvent() publishes the tracks as exported, before the duplicate cleaner, into candidateTracks_ with their
+    // seed links, for quality_val() and the tracing; ctx.tracks holds the tracks after the cleaner.
     ProcessEvent(ctx, SS_UseAll);
-
-    // Publish the found tracks into the Event, as RunLSTintoPix() does. Both
-    // quality_val() and the tracing need it: TrCandMeta::cand is an index into
-    // candidateTracks_, assigned in MkBuilder::export_best_comb_cands(), and
-    // ProcessEvent() exports into the caller's vector (ctx.tracks) only.
-    ctx.ev->candidateTracks_ = ctx.tracks;
 
     {
       // quality_val() ends in add_to_quality_sum(), which writes the static
