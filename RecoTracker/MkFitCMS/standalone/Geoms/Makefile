@@ -31,8 +31,9 @@ all: ${TGTS} ${GEO_phase1_BIN} ${GEO_phase2_BIN}
 ${GEO_phase1_BIN}:
 	curl http://xrd-cache-1.t2.ucsd.edu/matevz/PKF/CMS-phase1.bin -o $@
 
+# The geometry dump in format 5 (TrackerInfo::read_bin_file() rejects older formats), D121, 2026-10-23.
 ${GEO_phase2_BIN}:
-	curl http://xrd-cache-1.t2.ucsd.edu/matevz/PKF/CMS-phase2.bin -o $@
+	curl -f http://xrd-cache-1.t2.ucsd.edu/matevz/PKF/CMS-phase2.bin-v8-Run4D121 -o $@
 
 ifeq ($(filter clean distclean, ${MAKECMDGOALS}),)
 include ${DEPS}
