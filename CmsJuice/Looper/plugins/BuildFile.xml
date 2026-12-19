@@ -1,0 +1,15 @@
+<library file="*.cc" name="CmsJuiceLooperPlugins">
+  <use name="json"/>
+  <use name="DataFormats/Common"/>
+  <use name="DataFormats/TrackCandidate"/>
+  <use name="DataFormats/TrackReco"/>
+  <use name="DataFormats/TrackerRecHit2D"/>
+  <use name="DataFormats/TrackingRecHit"/>
+  <use name="FWCore/Framework"/>
+  <use name="FWCore/ParameterSet"/>
+  <use name="FWCore/PythonParameterSet"/>
+  <use name="FWCore/Utilities"/>
+  <use name="RecoTracker/MkFit"/>
+  <use name="RecoTracker/MkFitCore"/>
+  <flags EDM_PLUGIN="1"/>
+</library>
