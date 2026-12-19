@@ -4,10 +4,9 @@
 #include "RecoTracker/MkFitCore/interface/IdxChi2List.h"
 #include "RecoTracker/MkFitCore/interface/TrackState.h"
 
-// The basic kine structs (EVec3, EBiVec3, PropInfo), the trace records
-// (TrCandMeta ... TrKalmanUpdate) and the store the trace hooks write them into
-// are in CmsJuice/Trace, which MkFitCore's interface/Trace.h includes.
-#include "RecoTracker/MkFitCore/interface/Trace.h"
+// The basic kine structs (EVec3, EBiVec3, PropInfo) and the trace records
+// (TrCandMeta ... TrKalmanUpdate) are in CmsJuice/Trace/interface/TraceRecords.h.
+#include "CmsJuice/Trace/interface/TraceRecords.h"
 
 #include "ROOT/REveVector.hxx"
 

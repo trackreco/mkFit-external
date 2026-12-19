@@ -50,10 +50,10 @@ virtual `tr_event_id()`, `tr_seed_label()`, `tr_mc_match()` and
 | `trKalmanUpdates_` | Kalman update tried | `hit_match_id`, `state_id_in`, `state_id_out` (-1 if not accepted) |
 | `trBkFitUpdates_` | hit of the backward fit | `state_id_in`, `state_id_out`; a chain, not a tree |
 
-Accessors `tr_candmeta(i)`, `tr_candstate(i)`, ... and the record types are in
-`CmsJuice/Trace/interface/TraceStore.h` of this repository, which `DataFormats/RntStructs.h`
-includes through MkFitCore's `interface/Trace.h`; dictionary in
-`DataFormats/RootDFs_LinkDef.h`.
+Accessors `tr_candmeta(i)`, `tr_candstate(i)`, ... are in
+`CmsJuice/Trace/interface/TraceStore.h` of this repository, the record types in
+`TraceRecords.h` next to it, which `DataFormats/RntStructs.h` includes;
+dictionary in `DataFormats/RootDFs_LinkDef.h`.
 
 ## Reading it
 
