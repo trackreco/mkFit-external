@@ -80,14 +80,7 @@ namespace mkfit {
     beamSpot_ = {};
 
   #ifdef MKFIT_TRACE
-    trCandMetas_.clear();
-    trCandStages_.clear();
-    trCandStates_.clear();
-    trLayerSearches_.clear();
-    trHitMatches_.clear();
-    trKalmanUpdates_.clear();
-    trBkFitUpdates_.clear();
-    trCompPerf_ = {};
+    clear_trace();
     trSeeds_.clear();
     trSIFHforSeedByMeta_.clear();
     trSIFHforCandByMeta_.clear();
@@ -937,6 +930,9 @@ namespace mkfit {
 
   IterationRecord &Event::begin_iteration(int iteration_index, int track_algorithm, const TrackVec &seeds) {
     currentIteration_ = iterations_.size();
+  #ifdef MKFIT_TRACE
+    set_trace_iteration(currentIteration_);
+  #endif
     IterationRecord &rec = iterations_.emplace_back();
     rec.iteration_index = iteration_index;
     rec.track_algorithm = track_algorithm;

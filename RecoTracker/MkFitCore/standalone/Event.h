@@ -8,6 +8,7 @@
 #include "RecoTracker/MkFitCore/standalone/TrackExtra.h"
 
 #ifdef MKFIT_TRACE
+#include "RecoTracker/MkFitCore/interface/Trace.h"
 #include "RecoTracker/MkFitCore/standalone/DataFormats/RntStructs.h"
 #endif
 
@@ -119,7 +120,15 @@ namespace mkfit {
 
   struct DataFile;
 
-  class Event {
+  // With MKFIT_TRACE the Event is the trace store of its event: the records and
+  // the calls the hooks make are in TraceStore (CmsJuice/Trace/interface/TraceStore.h), and the
+  // Event answers the store's questions about the event number, seed labels and
+  // sim truth (the tr_* overrides below).
+  class Event
+#ifdef MKFIT_TRACE
+      : public TraceStore
+#endif
+  {
   public:
     explicit Event(int evtID, int nLayers);
 
@@ -214,7 +223,8 @@ namespace mkfit {
     TrackVec cmsswTracks_;
 
     // The shell's iteration records, in the order the iterations ran. begin_iteration() starts one with the seeds
-    // given to mkFit and makes them the current seeds; the trace stamps each candidate with the record's index.
+    // given to mkFit and makes them the current seeds; the trace stamps each candidate with the record's index, which
+    // begin_iteration() hands to the TraceStore.
     // The record stays valid until the next begin_iteration().
     std::vector<IterationRecord> iterations_;
     IterationRecord &begin_iteration(int iteration_index, int track_algorithm, const TrackVec &seeds);
@@ -251,104 +261,28 @@ namespace mkfit {
     int currentIteration_ = -1;  // index into iterations_, -1 without records
 
   #ifdef MKFIT_TRACE
-    // Not thread safe within event, multiple Events ok.
-    mutable std::vector<TrCandMeta> trCandMetas_;
-    mutable std::vector<TrCandStage> trCandStages_;
-    mutable std::vector<TrCandState> trCandStates_;
-    mutable std::vector<TrLayerSearch> trLayerSearches_;
-    mutable std::vector<TrHitMatch> trHitMatches_;
-    mutable std::vector<TrKalmanUpdate> trKalmanUpdates_;
-    mutable std::vector<TrBkFitUpdate> trBkFitUpdates_;
-    // The v2p2 search's work in this event (V2P2_COUNT() in MkFinderV2p2.cc).
-    mutable TrCompPerf trCompPerf_;
+    // The trace records and the calls that fill them are in TraceStore. Not
+    // thread safe within event, multiple Events ok.
+
+    // TraceStore's record-time information, from this Event's current seeds and
+    // sim hits: tr_mc_match() tells whether a hit was made by the seed's sim
+    // track, tr_mc_track_id() gives a sim hit's track, -2 for an id out of range.
+    int tr_event_id() const override { return evtID_; }
+    int tr_seed_label(int seed_idx) const override { return currentSeed(seed_idx).label(); }
+    bool tr_mc_match(int seed_idx, int mc_hit_id) const override {
+      return simInfoForCurrentSeed(seed_idx).label == simHitsInfo_[mc_hit_id].mcTrackID();
+    }
+    int tr_mc_track_id(int mc_hit_id) const override {
+      if (mc_hit_id >= 0 && mc_hit_id < (int)simHitsInfo_.size())
+        return simHitsInfo_[mc_hit_id].mcTrackID();
+      return -2;
+    }
 
     // The seeds of all iteration records, concatenated in record order by build_trace_maps_etc(), for the RDF
     // columns; trSeedIdxByMeta_ gives each meta's seed in it. No link to a seed's index in seedTracks_.
     mutable TrackVec trSeeds_;
 
     mutable SeedVecInsp seedVecInsp_; // describe mixture of input seeds for HLT setup
-
-    TrCandMeta& tr_candmeta(int i) const { return trCandMetas_[i]; }
-    TrCandStage& tr_candstage(int i) const { return trCandStages_[i]; }
-    TrCandState& tr_candstate(int i) const { return trCandStates_[i]; }
-    TrLayerSearch& tr_layersearch(int i) const { return trLayerSearches_[i]; }
-    TrHitMatch& tr_hitmatch(int i) const { return trHitMatches_[i]; }
-    TrKalmanUpdate& tr_kalmanupdate(int i) const { return trKalmanUpdates_[i]; }
-    TrBkFitUpdate& tr_bkfitupdate(int i) const { return trBkFitUpdates_[i]; }
-    TrCompPerf& tr_comp_perf() const { return trCompPerf_; }
-
-    TrCandMeta& trace_candmeta(TrCandMeta && cm) const {
-      int s = trCandMetas_.size();
-      auto &t = trCandMetas_.emplace_back(cm);
-      t.id = s;
-      return t;
-    }
-    TrCandStage& trace_candstage(TrCandStage && cs) const {
-      int s = trCandStages_.size();
-      auto &t = trCandStages_.emplace_back(cs);
-      t.id = s;
-      return t;
-    }
-    TrCandState& trace_candstate(TrCandState && cs) const {
-      int s = trCandStates_.size();
-      auto &t = trCandStates_.emplace_back(cs);
-      t.id = s;
-      return t;
-    }
-    TrLayerSearch &trace_layersearch(TrLayerSearch && ls) const {
-      int s = trLayerSearches_.size();
-      auto &t = trLayerSearches_.emplace_back(ls);
-      t.id = s;
-      return t;
-    }
-    TrHitMatch& trace_hitmatch(TrHitMatch && hm) const {
-      int s = trHitMatches_.size();
-      auto &t = trHitMatches_.emplace_back(hm);
-      t.id = s;
-      return t;
-    }
-    TrKalmanUpdate& trace_kalmanupdate(TrKalmanUpdate && ku) const {
-      int s = trKalmanUpdates_.size();
-      auto &t = trKalmanUpdates_.emplace_back(ku);
-      t.id = s;
-      return t;
-    }
-    TrBkFitUpdate& trace_bkfitupdate(TrBkFitUpdate && bu) const {
-      int s = trBkFitUpdates_.size();
-      auto &t = trBkFitUpdates_.emplace_back(bu);
-      t.id = s;
-      return t;
-    }
-
-    int trace_new_cand_meta(int event, int seed_index) const {
-      auto &cm = trace_candmeta({ -1, event, seed_index });
-      cm.iteration = currentIteration_;
-      return cm.id;
-    }
-    // always do stage and initial state together
-    // int trace_new_cand_stage(int meta_id, int parent_stage_id, int stage) {
-    //   auto &cstg = trace_candstage({ -1, meta_id, parent_stage_id, stage });
-    //   return cstg.id;
-    // }
-    std::pair<int,int>
-    trace_new_cand_stage_and_state(int meta_id, int parent_stage_id, int stage, int layer, const EBiVec3 &kine, const TrackState &state) const {
-      assert(stage >= 0 && stage <= 2 && "stage expected to be between 0 and 2");
-      auto &cstage = trace_candstage({ -1, meta_id, parent_stage_id, stage });
-      cstage.iteration_idx = trCandMetas_[meta_id].iteration;
-      auto &cstate = trace_candstate({ -1, -1, meta_id, cstage.id, layer, 0, kine, state });
-      cstage.root_state_id = cstate.id;
-      return { cstage.id, cstate.id };
-    }
-    int trace_new_cand_state(int parent_state_id, int layer, const EBiVec3 &kine, const TrackState &state) const {
-      auto &pcs = trCandStates_[parent_state_id];
-      pcs.has_children = true;
-      auto &cs = trace_candstate({ -1, parent_state_id, pcs.meta_id, pcs.stage_id, layer, pcs.step + 1, kine, state });
-      return cs.id;
-    }
-    int trace_new_kalman_update(int hit_match_id, int state_id_in, float chi2, float chi2_trk) const {
-      auto &ku = trace_kalmanupdate({ -1, hit_match_id, state_id_in, -1, chi2, chi2_trk });
-      return ku.id;
-    }
 
     // Aggregators, maps
     void build_trace_maps_etc();

@@ -26,13 +26,19 @@ V1 and V2 run fine in a trace build, but their trace is empty.
 | `MkFinderV2p2-BkFit.cc` | the backward fit's stage and states, `TrBkFitUpdate` |
 | `TrackStructures.h` | `CombCandidate::m_trace_meta_id`, which ties a seed's candidates to their meta across stages |
 
-All under `#ifdef MKFIT_TRACE`. Core calls the `trace_*()` methods of `Event`
-(`Event.h`); `DataFormats/RntConversions.h` fills records from core state
-(`fill_layer()`, `fill_window()`, `fill_bins()`, `make_hitmatch()`).
+All under `#ifdef MKFIT_TRACE`. Core calls the `trace_*()` methods of
+`TraceStore` (`CmsJuice/Trace/interface/TraceStore.h` of this repository, which MkFitCore reaches
+through its own `interface/Trace.h`, together with the trace sink), from
+which the standalone `Event` derives; MkFitCore's `src/TraceFill.h` fills records from core
+state (`fill_layer()`, `fill_window()`, `fill_bins()`, `make_hitmatch()`). The
+event number, seed labels and sim truth the hooks record come from the store's
+virtual `tr_event_id()`, `tr_seed_label()`, `tr_mc_match()` and
+`tr_mc_track_id()`, which `Event` implements from its sim information.
 
 ## Where it lands
 
-`Event` members, cleared per event in `Event::reset()`:
+`TraceStore` members, and so members of `Event`, cleared per event in
+`Event::reset()`:
 
 | member | one per | links |
 |---|---|---|
@@ -44,8 +50,10 @@ All under `#ifdef MKFIT_TRACE`. Core calls the `trace_*()` methods of `Event`
 | `trKalmanUpdates_` | Kalman update tried | `hit_match_id`, `state_id_in`, `state_id_out` (-1 if not accepted) |
 | `trBkFitUpdates_` | hit of the backward fit | `state_id_in`, `state_id_out`; a chain, not a tree |
 
-Accessors `tr_candmeta(i)`, `tr_candstate(i)`, ... in `Event.h`. Record types
-in `DataFormats/RntStructs.h`, dictionary in `DataFormats/RootDFs_LinkDef.h`.
+Accessors `tr_candmeta(i)`, `tr_candstate(i)`, ... and the record types are in
+`CmsJuice/Trace/interface/TraceStore.h` of this repository, which `DataFormats/RntStructs.h`
+includes through MkFitCore's `interface/Trace.h`; dictionary in
+`DataFormats/RootDFs_LinkDef.h`.
 
 ## Reading it
 
