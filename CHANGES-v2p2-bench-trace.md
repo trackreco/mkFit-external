@@ -37,6 +37,13 @@ The branches `v2p2-bench-trace` of trackreco/cmssw and trackreco/mkFit-external 
   seeds share. In CMSSW nothing changes: the duplicate cleaners are registered with their marking step, and the
   filters can report their decision per seed.
 
+  The trace's records, their store and the trace digest moved to `CmsJuice/Trace`, a header-only package of the CMSSW
+  subsystem `CmsJuice/`, which is now part of this repository; CmsJuice also holds the cmsRun writer of the event and
+  trace files and a looper that re-runs an event with edited mkFit configuration. The standalone takes `CmsJuice/Trace`
+  from this checkout. A CMSSW build with the trace links CmsJuice's packages into its src (`CmsJuice/README.md`).
+  MkFitCore writes the trace through a `TraceStore`; in CMSSW, `MkFitProducer` hands each event's trace to a trace sink
+  when one is registered. A CMSSW build without the trace does not need CmsJuice, and nothing in it changes.
+
 ## Commits
 
 trackreco/cmssw, on top of #208 (4bd6e69):
@@ -49,6 +56,9 @@ trackreco/cmssw, on top of #208 (4bd6e69):
 - c8742c6 each duplicate cleaner is registered with its marking step
 - c2913fd the filters report their decision per seed; the best candidates' repack after the backward search in a pass
   of its own; the export of the best candidates into one slot per seed
+- 918c3384454 the v2p2 trace is written through a `TraceStore`, with its records from `CmsJuice/Trace` (needs
+  mkFit-external 7b20ce4 and 6a08efa)
+- 6bd3878db25 `MkFitProducer` hands each event's trace to a trace sink, when one is registered
 
 trackreco/mkFit-external, on top of #16 (038cfed):
 - cb988ac quality-val finds each track's seed through a link recorded at the export
@@ -73,3 +83,8 @@ trackreco/mkFit-external, on top of #16 (038cfed):
   cmssw c8742c6 and c2913fd)
 - 30780ae quality-val in the shell, the probes and the trace analyses read the iteration records
 - bcfa6d8 the trace's efficiency takes each track's own seed
+- 7b20ce4 `CmsJuice/`: the trace's records and digest, the cmsRun writer of the event and trace files, the looper; from
+  osschar/CmsJuice 9bbc691
+- 6a08efa `Event` derives from `TraceStore`; the trace's records and digest from `CmsJuice/Trace` (needs cmssw
+  918c3384454)
+- f24b0e8 the trace records in a header of their own, `CmsJuice/Trace/interface/TraceRecords.h`
