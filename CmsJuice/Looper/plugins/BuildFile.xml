@@ -11,5 +11,6 @@
   <use name="FWCore/Utilities"/>
   <use name="RecoTracker/MkFit"/>
   <use name="RecoTracker/MkFitCore"/>
+  <use name="RecoTracker/Record"/>
   <flags EDM_PLUGIN="1"/>
 </library>

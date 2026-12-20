@@ -39,8 +39,10 @@ with "[i..j]" keys for array ranges, e.g. '{"m_layer_configs": [{"[0..3]": {"m_s
 keys stop the job. The patches accumulate too. Fields that MkFitIterationConfigESProducer sets from its own PSet after
 reading the file (minPtCut, maxClusterSize, the backward search, the low-pT duplicate cleaning, the v2p2 PSet) are
 overwritten there, so patching them in the JSON has no effect. A non-empty jsonPatch ('{}' included) has the
-framework reset MkFitIterationConfigRecord before the next loop. That record holds only the iteration configurations
-(this branch moved MkFitIterationConfigESProducer there from TrackerRecoGeometryRecord), so the geometries are kept.
+framework reset the record of the iteration configurations before the next loop: MkFitIterationConfigRecord where
+RecoTracker/MkFit has it (v2p2-bench-trace), which holds only the iteration configurations, so the geometries are
+kept; else TrackerRecoGeometryRecord, whose reset also makes the tracker reco geometry, mkFit's and LST's again
+(about 0.8 s more per edit at the phase-2 HLT).
 
 The JSON file: the looper rewrites the file at jsonPath, so it must be a scratch copy that
 MkFitIterationConfigESProducer reads instead of the original. edm::FileInPath accepts only files under $CMSSW_BASE,

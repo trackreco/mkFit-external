@@ -11,8 +11,10 @@
 //  - rebuild an ED module (usually MkFitProducer) from its current PSet with 'overrides' copied over it, through
 //    ModuleChanger (moduleLabel non-empty; empty overrides rebuild the module unchanged);
 //  - patch the mkFit iteration JSON at 'jsonPath' with 'jsonPatch' (mkFit's ConfigJsonPatcher syntax) and have the
-//    framework reset MkFitIterationConfigRecord before the next loop, so that MkFitIterationConfigESProducer reads the
-//    file again (the record holds only the iteration configurations);
+//    framework reset the record of the iteration configurations before the next loop, so that
+//    MkFitIterationConfigESProducer reads the file again: MkFitIterationConfigRecord where RecoTracker/MkFit has it
+//    (it holds only the iteration configurations), else TrackerRecoGeometryRecord (it also holds the tracker reco
+//    geometry, mkFit's and LST's, which its reset makes again);
 //  - set mkFit's V2p2 knobs (RecoTracker/MkFitCore/src/V2p2Config.h) by name, from 'knobs' (one PSet per knob
 //    group, see FWFFKnobs.h); only in a build with -DMKFIT_V2P2_MUTABLE, where the knobs are mutable globals; the
 //    knobs are set at the end of the loop, when no event is in flight, and act from the next loop on;
@@ -54,7 +56,7 @@
 #include "FWCore/Utilities/interface/UnixSignalHandlers.h"
 
 #include "RecoTracker/MkFitCore/interface/IterationConfig.h"
-#include "RecoTracker/MkFit/interface/MkFitIterationConfigRecord.h"
+#include "RecoTracker/Record/interface/TrackerRecoGeometryRecord.h"
 
 #include "FWFFKnobs.h"
 #include "FWFFLoopCounter.h"
@@ -73,6 +75,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -324,7 +327,9 @@ private:
 
   std::vector<Edit> edits_;
   std::string jsonPath_;
-  edm::eventsetup::EventSetupRecordKey const recordKey_;
+  // The record of the iteration configurations, found at the first reset (recordKey()).
+  mutable std::optional<edm::eventsetup::EventSetupRecordKey> recordKey_;
+  edm::eventsetup::EventSetupRecordKey const& recordKey() const;
 
   // The current PSet of each edited module: ScheduleInfo keeps returning the original after a change.
   std::map<std::string, edm::ParameterSet> currentPSets_;
@@ -355,8 +360,7 @@ private:
 };
 
 FWFFMkFitLooper::FWFFMkFitLooper(edm::ParameterSet const& iConfig)
-    : recordKey_{edm::eventsetup::EventSetupRecordKey::makeKey<MkFitIterationConfigRecord>()},
-      t0_{Clock::now()},
+    : t0_{Clock::now()},
       tLast_{t0_},
       controlDir_{iConfig.getParameter<std::string>("controlDir")},
       pollMs_{iConfig.getParameter<unsigned int>("pollMs")},
@@ -449,8 +453,8 @@ void FWFFMkFitLooper::fillDescriptions(edm::ConfigurationDescriptions& descripti
   edit.add<std::string>("jsonPatch", "")
       ->setComment(
           "patch in mkFit's ConfigJsonPatcher syntax (a JSON object; keys may be JSON pointers, '[i..j]' selects "
-          "array ranges), applied to the iteration JSON at jsonPath; non-empty (also '{}') resets "
-          "MkFitIterationConfigRecord before the next loop");
+          "array ranges), applied to the iteration JSON at jsonPath; non-empty (also '{}') resets the record of the "
+          "iteration configurations before the next loop (MkFitIterationConfigRecord, else TrackerRecoGeometryRecord)");
   edm::ParameterSetDescription knobs;
   knobs.setAllowAnything();
   edit.add<edm::ParameterSetDescription>("knobs", knobs)
@@ -475,13 +479,25 @@ void FWFFMkFitLooper::fillDescriptions(edm::ConfigurationDescriptions& descripti
   descriptions.add("fwffMkFitLooper", desc);
 }
 
+edm::eventsetup::EventSetupRecordKey const& FWFFMkFitLooper::recordKey() const {
+  // MkFitIterationConfigRecord exists only where RecoTracker/MkFit defines it, not in CMSSW releases, so it is
+  // looked up by name. Its registration comes with RecoTracker/MkFit's library, which the iteration-config ESProducer
+  // has loaded by the time of the first reset, the end of a loop.
+  if (!recordKey_) {
+    using Key = edm::eventsetup::EventSetupRecordKey;
+    Key::TypeTag const tag = Key::TypeTag::findType("MkFitIterationConfigRecord");
+    recordKey_ = tag != Key::TypeTag() ? Key(tag) : Key::makeKey<TrackerRecoGeometryRecord>();
+  }
+  return *recordKey_;
+}
+
 std::set<edm::eventsetup::EventSetupRecordKey> FWFFMkFitLooper::modifyingRecords() const {
   // EventProcessor::prepareForNextLoop asks for this right after endOfLoop, before the next loop starts, and resets
   // each record returned with its dependent records.
   if (!resetNext_)
     return {};
-  mark("modifyingRecords", std::string("reset=") + recordKey_.name());
-  return {recordKey_};
+  mark("modifyingRecords", std::string("reset=") + recordKey().name());
+  return {recordKey()};
 }
 
 void FWFFMkFitLooper::mark(char const* what, std::string const& extra) const {
@@ -554,7 +570,7 @@ edm::EDLooper::Status FWFFMkFitLooper::endOfLoop(edm::EventSetup const&, unsigne
   Edit const& edit = edits_[iLoop];
   applyEdit(edit);
   mark("endOfLoop.end",
-       "status=continue next='" + edit.name + "' resetRecord=" + std::string(resetNext_ ? recordKey_.name() : "-"));
+       "status=continue next='" + edit.name + "' resetRecord=" + std::string(resetNext_ ? recordKey().name() : "-"));
   return kContinue;
 }
 
@@ -903,7 +919,7 @@ edm::EDLooper::Status FWFFMkFitLooper::interactiveEndOfLoop(unsigned int iLoop) 
       applied_.push_back(a);
       writeStatus("running", static_cast<int>(iLoop) + 1);
       mark("endOfLoop.end",
-           "status=continue next='" + name + "' resetRecord=" + std::string(resetNext_ ? recordKey_.name() : "-"));
+           "status=continue next='" + name + "' resetRecord=" + std::string(resetNext_ ? recordKey().name() : "-"));
       return kContinue;
     } catch (...) {
       failure = std::current_exception();

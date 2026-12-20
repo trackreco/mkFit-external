@@ -2,8 +2,8 @@
 #define CmsJuice_Looper_FWFFKnobs_h
 
 // Setting mkFit's V2p2 knobs (RecoTracker/MkFitCore/src/V2p2Config.h) by name from a PSet, for FWFFMkFitLooper and
-// the service MkFitV2p2Knobs. Only a build with -DMKFIT_V2P2_MUTABLE has settable knobs; in the normal build they are
-// constexpr and a non-empty knobs PSet is an error.
+// the service MkFitV2p2Knobs. Only a build with -DMKFIT_V2P2_MUTABLE, of an MkFitCore with V2p2Knobs.h, has settable
+// knobs; otherwise they are constexpr and a non-empty knobs PSet is an error.
 //
 // The PSet has one PSet per knob group, holding the knobs to set, e.g.
 //   knobs = cms.PSet(Window = cms.PSet(dphi_trk_fac = cms.double(1.5)), Policy = cms.PSet(use_wsr = cms.bool(False)))
@@ -13,7 +13,10 @@
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 #include "FWCore/Utilities/interface/Exception.h"
 
-#if defined(MKFIT_V2P2_MUTABLE)
+// The knobs are settable when the build has -DMKFIT_V2P2_MUTABLE and MkFitCore has their name table, V2p2Knobs.h;
+// otherwise CmsJuice/Looper builds without them and refuses knob edits.
+#if defined(MKFIT_V2P2_MUTABLE) && __has_include("RecoTracker/MkFitCore/interface/V2p2Knobs.h")
+#define FWFF_V2P2_KNOBS 1
 #include "RecoTracker/MkFitCore/interface/V2p2Knobs.h"
 #endif
 
@@ -23,7 +26,7 @@
 namespace fwff {
 
   constexpr bool v2p2KnobsMutable() {
-#if defined(MKFIT_V2P2_MUTABLE)
+#if defined(FWFF_V2P2_KNOBS)
     return true;
 #else
     return false;
@@ -32,7 +35,7 @@ namespace fwff {
 
   struct KnobChange {
     std::string name;  // "<group>.<knob>"
-#if defined(MKFIT_V2P2_MUTABLE)
+#if defined(FWFF_V2P2_KNOBS)
     mkfit::Config::V2p2::Knob const* knob = nullptr;
     mkfit::Config::V2p2::Knob::Value value;
 #endif
@@ -44,9 +47,9 @@ namespace fwff {
     auto const groups = knobs.getParameterNames();
     if (groups.empty())
       return out;
-#if !defined(MKFIT_V2P2_MUTABLE)
+#if !defined(FWFF_V2P2_KNOBS)
     throw cms::Exception("FWFFKnobs") << "this build's V2p2 knobs are constexpr; setting them needs a build with "
-                                         "USER_CXXFLAGS=-DMKFIT_V2P2_MUTABLE";
+                                         "USER_CXXFLAGS=-DMKFIT_V2P2_MUTABLE and MkFitCore with V2p2Knobs.h";
 #else
     using mkfit::Config::V2p2::Knob;
     for (auto const& g : groups) {
@@ -96,7 +99,7 @@ namespace fwff {
   // Applies prepared changes; returns one line per knob: "<name> <type>: <old> -> <new>".
   inline std::vector<std::string> applyKnobs(std::vector<KnobChange> const& changes) {
     std::vector<std::string> lines;
-#if defined(MKFIT_V2P2_MUTABLE)
+#if defined(FWFF_V2P2_KNOBS)
     using namespace mkfit::Config::V2p2;
     for (auto const& c : changes) {
       auto const old = c.knob->get();
@@ -111,7 +114,7 @@ namespace fwff {
   // The current value of every knob, "<name>=<value>", in table order; empty in the normal build.
   inline std::vector<std::string> knobValues() {
     std::vector<std::string> out;
-#if defined(MKFIT_V2P2_MUTABLE)
+#if defined(FWFF_V2P2_KNOBS)
     using namespace mkfit::Config::V2p2;
     for (auto const& k : knobs())
       out.push_back(k.name + "=" + knob_value_string(k.get()));
