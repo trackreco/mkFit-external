@@ -18,10 +18,13 @@
 // event_file_set_event() of EventFile/EventFile.h then give each Event the rest
 // of the file, the records their truth (apply_trace_truth() of CmsJuice/Trace)
 // and the trace maps. TraceFileWriter writes the layout from the standalone: the
-// records and Events, Seeds and Tracks, the truth ("tp"), the inputs (Hits,
-// Inputs, Geometry) and the hit origin, but not InputSeeds, OutputTracks,
-// ModuleConfig or a named truth source; trace_file_extras_of() gives it a
-// standalone Event's part beyond the records.
+// Format entry, the records and Events, Seeds and Tracks, the truth ("tp"), the
+// inputs (Hits, Inputs without eoh_label, bs_label, bsp_label and the bsp_
+// fields, Geometry) and the hit origin, but not InputSeeds,
+// OutputTracks, ModuleConfig or a named truth source; trace_file_extras_of()
+// gives it a standalone Event's part beyond the records. A standalone Event's
+// hit indices are already positions in its layers' hit vectors, which its Hits
+// rows hold in order, so the writer writes them as they are.
 //
 // A file holds the records exactly as the hooks left them. A trace from cmsRun
 // has no truth in its records (TrHitMatch::mc_match false, TrCandMeta::sim -1,
@@ -99,10 +102,12 @@ namespace mkfit {
 
   // Fills store_for(i) with the records of events[i], for every i: each record
   // vector is cleared, then filled in file order. events must be what
-  // event_file_events() returned for the same file. Throws std::runtime_error
-  // when an event is not one of Events (a file without a trace), when a record's
-  // key has no entry in events, or when an event's record count differs from the
-  // one in Events.
+  // event_file_events() returned for the same file without a module label: a
+  // record of another event throws. Throws std::runtime_error for a file
+  // without the Format entry (event_file_check_format()), when an event is not
+  // one of Events (a file without a trace) or is in events twice, when
+  // store_for() gives no store, when a record's key has no entry in events, or
+  // when an event's record count differs from the one in Events.
   TraceFileLoadInfo trace_file_load(const std::string &fname,
                                     const std::vector<EventFileEvent> &events,
                                     const std::function<TraceStore *(int)> &store_for);
@@ -113,9 +118,9 @@ namespace mkfit {
   // (track_seed_idx), the truth and the inputs. TruthSeeds gets the input seeds
   // (seedTracks_) with their labels as sim, as the sample gives a seed its sim
   // track (writeMemoryFile); best_sim stays -1. Hits get layerHits_ (idx the
-  // position in the layer, detid from Config::TrkInfo's module, charge_raw the
-  // slot recovered from Hit::stripChargePerCM()), Inputs the
-  // beam spot, no dead bins, and the md5 of Config::TrkInfo as
+  // position in the layer, which a standalone Event has in place of CMSSW's
+  // index; detid from Config::TrkInfo's module; charge_slot Hit::chargeSlot()),
+  // Inputs the beam spot, no dead bins, and the md5 of Config::TrkInfo as
   // event_file_geometry_of_config() writes it.
   EventFileExtras trace_file_extras_of(const Event &ev);
 

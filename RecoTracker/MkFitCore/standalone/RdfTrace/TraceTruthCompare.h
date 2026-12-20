@@ -8,7 +8,8 @@
 //
 // - A: the extras of the traced event as event_file_load() read them,
 //   the truth tables as the file has them (before any filtering). A hit is
-//   (layer, cluster index).
+//   (layer, its position in the layer's Hits row); its key is its cluster
+//   index, which Hits keeps (idx).
 // - B: the sample's Event as Event::read_in() leaves it (Shell::GoToEvent()),
 //   before ProcessEventStd() filters its sim tracks: simHitsInfo_, simTracks_,
 //   seedTracks_ (the input seeds, labelled by writeMemoryFile), simHitStates_

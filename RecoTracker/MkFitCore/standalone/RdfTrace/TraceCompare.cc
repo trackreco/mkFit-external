@@ -55,7 +55,8 @@ namespace mkfit {
     constexpr double kMaxHitDist = 1e-3;
 
     //==========================================================================
-    // The hit map: B's (layer, index) -> the key A uses (the cluster index).
+    // The hit map: B's (layer, index) -> the key, the hit's index in CMSSW (the cluster index); A's (layer, index) ->
+    // the key, from A's Hits (idx).
     //==========================================================================
 
     struct HitMap {
@@ -64,6 +65,7 @@ namespace mkfit {
       int n_pix = 0, n_ot = 0;                    // B's hits
       std::vector<std::vector<int>> b_key;        // [layer][idx] -> key, -1 none
       std::vector<std::pair<int, int>> to_b[2];  // [0 pixel, 1 outer tracker][key] -> (layer, idx)
+      std::vector<std::vector<int>> a_key;        // [layer][A's idx] -> key (A's Hits); empty without A's Hits
       int n_bad_mc = 0, n_dup_key = 0;
 
       // The map from A's hits (by_pos): what became of A's hits.
@@ -88,10 +90,12 @@ namespace mkfit {
           b_key[l].assign(b.layerHits_[l].size(), -1);
         to_b[0].assign(in.n_hits_pixel, {-1, -1});
         to_b[1].assign(in.n_hits_outer, {-1, -1});
+        a_key.resize(nl);
         for (const auto &r : in.layers) {
           const int l = r.layer;
           if (l < 0 || l >= nl)
             continue;
+          a_key[l] = r.idx;
           const HitVec &bh = b.layerHits_[l];
           std::unordered_map<unsigned int, std::vector<int>> by_module;
           for (int i = 0; i < (int)bh.size(); ++i)
@@ -171,6 +175,11 @@ namespace mkfit {
           return -1;
         return b_key[l][i];
       }
+      int key_a(int l, int i) const {
+        if (l < 0 || l >= (int)a_key.size() || i < 0 || i >= (int)a_key[l].size())
+          return -1;
+        return a_key[l][i];
+      }
       // B's (layer, idx) of the hit with that key in the part (pixel, outer tracker) of layer l, which can be on
       // another layer; (-1, -1) when B has no hit with that key.
       std::pair<int, int> b_of(int l, int key) const {
@@ -236,7 +245,7 @@ namespace mkfit {
           if (m.seed >= 0)
             meta_of_seed[m.seed] = m.id;
       }
-      int key(int layer, int hit) const { return is_a ? hit : hm.key_b(layer, hit); }
+      int key(int layer, int hit) const { return is_a ? hm.key_a(layer, hit) : hm.key_b(layer, hit); }
       int state_pos(int state_id) const { return state_id >= 0 ? pos_in_meta[state_id] : -1; }
     };
 
@@ -684,7 +693,7 @@ namespace mkfit {
         const int idx = t.getHitIdx(h), lyr = t.getHitLyr(h);
         if (idx < 0)
           continue;
-        const int k = is_a ? idx : hm.key_b(lyr, idx);
+        const int k = is_a ? hm.key_a(lyr, idx) : hm.key_b(lyr, idx);
         if (k < 0)
           ok = false;
         v.push_back(lkey(lyr, k));
@@ -700,7 +709,7 @@ namespace mkfit {
       for (int h = 0; h < t.nTotalHits(); ++h) {
         HitOnTrack hot = t.getHitOnTrack(h);
         if (hot.index >= 0) {
-          auto [l, i] = hm.b_of(hot.layer, hot.index);
+          auto [l, i] = hm.b_of(hot.layer, hm.key_a(hot.layer, hot.index));
           if (l != hot.layer) {
             ok = false;
             hot.index = -1;
@@ -936,13 +945,14 @@ namespace mkfit {
           if (!e_eq)
             ++n_term_max[part][worst_t];
           qe[part].add(worst);
-          n_packed_eq += h.detIDinLayer() == ha.detIDinLayer() && h.stripChargePerCM() == ha.stripChargePerCM() &&
+          n_packed_eq += h.detIDinLayer() == ha.detIDinLayer() && h.chargeSlot() == ha.chargeSlot() &&
                          h.spanRows() == ha.spanRows() && h.spanCols() == ha.spanCols();
           n_detid_eq += ti[r.layer].module_info(h.detIDinLayer()).detid == r.detid[k];
         }
       }
       out("mapped hits, A's Hits against B's hits: %lld pairs; position bitwise equal %lld; covariance bitwise equal "
-          "%lld; detIDinLayer, chargePerCM, spanRows, spanCols all equal %lld; A's DetId = the DetId of B's module %lld\n",
+          "%lld; detIDinLayer, charge slot, spanRows, spanCols all equal %lld; A's DetId = the DetId of B's module "
+          "%lld\n",
           n_pair,
           n_pos_eq,
           n_err_eq,
@@ -962,15 +972,12 @@ namespace mkfit {
       }
     }
 
-    // A's largest index per layer (Hits' n_hits, else TruthHits') against B's.
+    // A's largest key per layer (from Hits) against B's.
     {
       std::vector<int> a_n(n_layers, 0), b_n(n_layers, 0), b_cnt(n_layers, 0);
-      for (const auto &l : xa.truth.layers)
-        if (l.layer >= 0 && l.layer < n_layers)
-          a_n[l.layer] = l.n_hits;
       for (const auto &l : xa.inputs.layers)
-        if (l.layer >= 0 && l.layer < n_layers)
-          a_n[l.layer] = l.n_hits;
+        if (l.layer >= 0 && l.layer < n_layers && !l.idx.empty())
+          a_n[l.layer] = l.idx.back() + 1;
       for (int l = 0; l < n_layers; ++l)
         for (int i = 0; i < (int)B.layerHits_[l].size(); ++i) {
           b_n[l] = std::max(b_n[l], hm.key_b(l, i) + 1);
@@ -984,7 +991,7 @@ namespace mkfit {
         else
           bad += " " + std::to_string(l) + ":" + std::to_string(a_n[l]) + "/" + std::to_string(b_n[l]);
       }
-      out("largest index + 1 per layer (A's Hits or TruthHits n_hits against B's largest key + 1): %d of %d layers "
+      out("largest key + 1 per layer (A's Hits against B's): %d of %d layers "
           "equal%s%s\n",
           n_eq,
           n_layers,
@@ -1013,16 +1020,16 @@ namespace mkfit {
           (hm_mc.b_of(l, k) == hm_pos->b_of(l, k) ? n_maps_same : n_maps_diff)++;
       };
       for (const TrHitMatch &m : A.trHitMatches_)
-        chk(m.layer, m.hit);
+        chk(m.layer, hm.key_a(m.layer, m.hit));
       for (const TrBkFitUpdate &u : A.trBkFitUpdates_)
-        chk(u.layer, u.hit);
+        chk(u.layer, hm.key_a(u.layer, u.hit));
       for (const TrackVec *tv : {&xa.seeds, &xa.tracks, &xa.truth.simTracks})
         for (const Track &t : *tv)
           for (int h = 0; h < t.nTotalHits(); ++h)
-            chk(t.getHitLyr(h), t.getHitIdx(h));
+            chk(t.getHitLyr(h), hm.key_a(t.getHitLyr(h), t.getHitIdx(h)));
       for (const auto &l : xa.truth.layers)
         for (int k : l.hit)
-          chk(l.layer, k);
+          chk(l.layer, hm.key_a(l.layer, k));
       out("distinct hits A refers to (records, seeds, tracks, truth): %lld; the key is a B hit in the same layer: "
           "%lld; in another layer: %lld; no B hit with the key: %lld (map %s)\n",
           n_ref,
@@ -1062,7 +1069,7 @@ namespace mkfit {
           it->second = std::max(it->second, d);
       };
       for (const TrHitMatch &m : A.trHitMatches_) {
-        auto [bl, bi] = hm.b_of(m.layer, m.hit);
+        auto [bl, bi] = hm.b_of(m.layer, hm.key_a(m.layer, m.hit));
         rec(pa, m, bl == m.layer ? bl : -1, bi);
       }
       for (const TrHitMatch &m : B.trHitMatches_)
@@ -1125,7 +1132,7 @@ namespace mkfit {
       for (const auto &l : xa.truth.layers)
         if (l.layer >= 0 && l.layer < n_layers)
           for (std::size_t k = 0; k < l.hit.size(); ++k) {
-            a_sim[l.layer][l.hit[k]] = l.sim[k];
+            a_sim[l.layer][hm.key_a(l.layer, l.hit[k])] = l.sim[k];
             ++n_a_lab;
           }
       long long n_b_lab = 0, n_both = 0, n_b_only = 0, n_a_only = 0;

@@ -26,6 +26,9 @@
 
 namespace mkfit {
 
+  const char *const kEventFileFormatName = "Format";
+  const int kEventFileFormatVersion = 1;
+  const char *const kEventFileHitIndex = "position_in_hits_row";
   const char *const kEventFileEventsName = "Events";
 
   const std::array<const char *, 7> kEventFileRecordCountNames{{"n_TrCandMeta",
@@ -148,6 +151,7 @@ namespace mkfit {
   //==============================================================================
 
   std::vector<EventFileEvent> event_file_events(const std::string &fname, const std::string &module) {
+    event_file_check_format(fname);
     bool has_events, has_input_seeds;
     {
       std::unique_ptr<TFile> f(TFile::Open(fname.c_str(), "READ"));
@@ -234,6 +238,7 @@ namespace mkfit {
   //==============================================================================
 
   std::vector<std::string> event_file_truth_sources(const std::string &fname) {
+    event_file_check_format(fname);
     std::unique_ptr<TFile> f(TFile::Open(fname.c_str(), "READ"));
     if (!f || f->IsZombie())
       throw std::runtime_error("event_file_truth_sources: cannot open " + fname);
@@ -261,6 +266,7 @@ namespace mkfit {
                                     const std::string &module,
                                     bool allow_other_geometry) {
     const auto t0 = std::chrono::steady_clock::now();
+    event_file_check_format(fname);
     EventFileLoadInfo info;
     extras.clear();
     extras.resize(events.size());
@@ -437,15 +443,9 @@ namespace mkfit {
         auto vErr = reader->GetView<std::vector<std::array<float, 6>>>("err");
         auto vDetId = reader->GetView<std::vector<std::uint32_t>>("detid");
         auto vDet = reader->GetView<std::vector<std::uint16_t>>("det_in_layer");
-        auto vCharge = reader->GetView<std::vector<std::uint16_t>>("charge_pcm");
+        auto vSlot = reader->GetView<std::vector<std::uint8_t>>("charge_slot");
         auto vRows = reader->GetView<std::vector<std::uint8_t>>("span_rows");
         auto vCols = reader->GetView<std::vector<std::uint8_t>>("span_cols");
-        // The packed charge slot, when the file has it (written since 2026-12-15).
-        const bool has_raw = reader->GetDescriptor().FindFieldId("charge_raw") != ROOT::kInvalidDescriptorId;
-        using VU8 = ROOT::RNTupleView<std::vector<std::uint8_t>>;
-        std::unique_ptr<VU8> vRaw;
-        if (has_raw)
-          vRaw = std::make_unique<VU8>(reader->GetView<std::vector<std::uint8_t>>("charge_raw"));
         for_each_row(*reader, "Hits", index, false, info.n_orphans, module, [&](int e, ROOT::NTupleSize_t i) {
           extras[e].has_hits = true;
           EventFileInputs::LayerHits &l = extras[e].inputs.layers.emplace_back();
@@ -459,17 +459,17 @@ namespace mkfit {
           l.err = vErr(i);
           l.detid = vDetId(i);
           l.det_in_layer = vDet(i);
-          l.charge_pcm = vCharge(i);
+          l.charge_slot = vSlot(i);
           l.span_rows = vRows(i);
           l.span_cols = vCols(i);
-          if (has_raw)
-            l.charge_raw = (*vRaw)(i);
           const std::size_t n = l.idx.size();
           for (std::size_t s : {l.x.size(), l.y.size(), l.z.size(), l.err.size(), l.detid.size(), l.det_in_layer.size(),
-                                l.charge_pcm.size(), l.span_rows.size(), l.span_cols.size(),
-                                has_raw ? l.charge_raw.size() : n})
+                                l.charge_slot.size(), l.span_rows.size(), l.span_cols.size()})
             if (s != n)
               throw std::runtime_error("event_file_load: a Hits entry with fields of different lengths");
+          if (l.n_hits != (int)n)
+            throw std::runtime_error("event_file_load: a Hits entry with n_hits " + std::to_string(l.n_hits) +
+                                     " and " + std::to_string(n) + " hits");
         });
       }
       {
@@ -665,6 +665,7 @@ namespace mkfit {
   //==============================================================================
 
   std::vector<EventFileGeometry> event_file_geometries(const std::string &fname) {
+    event_file_check_format(fname);
     std::vector<EventFileGeometry> geoms;
     {
       std::unique_ptr<TFile> f(TFile::Open(fname.c_str(), "READ"));
@@ -725,16 +726,11 @@ namespace mkfit {
     for (int i = 0; i < 6; ++i)
       a[i] = lr.err[k][i];
     Hit h(SVector3(lr.x[k], lr.y[k], lr.z[k]), err, mc_hit_id);
-    if (is_pixel) {
-      // setupAsPixel() stores the charge over kPixelChargeUnit, rounded, so slot x kPixelChargeUnit stores the slot
-      // for 0 to kPixelChargeMax, and a negative charge stores kPixelChargeUnknown.
-      const int slot = lr.charge_raw.empty() ? Hit::kPixelChargeUnknown : lr.charge_raw[k];
-      h.setupAsPixel(lr.det_in_layer[k],
-                     lr.span_rows[k],
-                     lr.span_cols[k],
-                     slot == Hit::kPixelChargeUnknown ? -1.f : slot * Hit::kPixelChargeUnit);
-    } else
-      h.setupAsStrip(lr.det_in_layer[k], lr.charge_pcm[k], lr.span_rows[k]);
+    if (is_pixel)
+      h.setupAsPixel(lr.det_in_layer[k], lr.span_rows[k], lr.span_cols[k]);
+    else
+      h.setupAsStrip(lr.det_in_layer[k], 0, lr.span_rows[k]);
+    h.setChargeSlot(lr.charge_slot[k]);
     return h;
   }
 
@@ -752,7 +748,7 @@ namespace mkfit {
     for (int l = 0; l < (int)ev.layerHits_.size(); ++l) {
       for (int i = 0; i < (int)ev.layerHits_[l].size(); ++i) {
         const Hit &hit = ev.layerHits_[l][i];
-        const unsigned int packed[4] = {hit.detIDinLayer(), hit.stripChargePerCM(), hit.spanRows(), hit.spanCols()};
+        const unsigned int packed[4] = {hit.detIDinLayer(), hit.chargeSlot(), hit.spanRows(), hit.spanCols()};
         add(&l, sizeof(l));
         add(&i, sizeof(i));
         add(hit.posArray(), 3 * sizeof(float));
@@ -764,6 +760,63 @@ namespace mkfit {
     char buf[128];
     std::snprintf(buf, sizeof(buf), "hits=%lld hash=%016llx", n, (unsigned long long)h);
     return buf;
+  }
+
+  void event_file_check_format(const std::string &fname) {
+    std::unique_ptr<TFile> f(TFile::Open(fname.c_str(), "READ"));
+    if (!f || f->IsZombie())
+      throw std::runtime_error("event_file_check_format: cannot open " + fname);
+    if (!file_has_rntuple(*f, kEventFileFormatName))
+      throw std::runtime_error("event_file_check_format: " + fname + " has no RNTuple " + kEventFileFormatName +
+                               ", which names an event file's version and what its hit indices are. It is not an "
+                               "event file, or one with CMSSW's cluster indices as hit indices, which this reader "
+                               "does not read; write it again with the current CmsJuice.");
+    auto reader = ROOT::RNTupleReader::Open(kEventFileFormatName, fname);
+    if (reader->GetNEntries() != 1)
+      throw std::runtime_error("event_file_check_format: " + fname + " has " +
+                               std::to_string(reader->GetNEntries()) + " entries in " + kEventFileFormatName +
+                               ", not 1");
+    const int version = reader->GetView<std::int32_t>("version")(0);
+    const std::string hit_index = reader->GetView<std::string>("hit_index")(0);
+    if (version != kEventFileFormatVersion || hit_index != kEventFileHitIndex)
+      throw std::runtime_error("event_file_check_format: " + fname + " has format version " + std::to_string(version) +
+                               " with hit_index '" + hit_index + "'; this reader reads version " +
+                               std::to_string(kEventFileFormatVersion) + " with hit_index '" + kEventFileHitIndex +
+                               "'");
+  }
+
+  EventFileHitPositions event_file_hit_positions(const TrackVec &tracks, const Event &ev) {
+    EventFileHitPositions p;
+    p.n_tracks = tracks.size();
+    std::uint64_t h = 14695981039346656037ull;
+    auto add = [&h](const void *v, std::size_t n) {
+      const unsigned char *c = static_cast<const unsigned char *>(v);
+      for (std::size_t i = 0; i < n; ++i)
+        h = (h ^ c[i]) * 1099511628211ull;
+    };
+    for (const Track &t : tracks) {
+      for (int k = 0; k < t.nTotalHits(); ++k) {
+        const std::int32_t layer = t.getHitLyr(k);
+        int idx = t.getHitIdx(k);
+        std::uint8_t outlier = 0;
+        if (Hit::isFitOutlierIdx(idx)) {
+          idx = Hit::hitIdxOfFitOutlier(idx);
+          outlier = 1;
+        } else if (idx < 0)
+          continue;
+        if (layer < 0 || layer >= (int)ev.layerHits_.size() || idx >= (int)ev.layerHits_[layer].size())
+          throw std::runtime_error("event_file_hit_positions: the hit " + std::to_string(idx) + " on layer " +
+                                   std::to_string(layer) + " is not in the Event's hits");
+        const Hit &hit = ev.layerHits_[layer][idx];
+        const float xyz[3] = {hit.x(), hit.y(), hit.z()};
+        add(&layer, sizeof(layer));
+        add(&outlier, sizeof(outlier));
+        add(xyz, sizeof(xyz));
+        ++p.n_hits;
+      }
+    }
+    p.hash = h;
+    return p;
   }
 
   namespace {
@@ -868,42 +921,66 @@ namespace mkfit {
       return;
     }
 
-    // The index space of each layer: what the truth and the hits say, enlarged to every hit index a track or a
-    // record holds.
+    if (!x.has_hits)
+      throw std::runtime_error("event_file_set_event: an event with truth but without Hits, which number its hits");
+
+    // The hits: each layer's Hits row in order; a hit's index is its position there.
     std::vector<int> size(n_layers, 0);
-    auto need = [&](int lyr, int idx) {
-      if (lyr >= 0 && lyr < n_layers && idx >= 0)
-        size[lyr] = std::max(size[lyr], idx + 1);
+    std::vector<const EventFileInputs::LayerHits *> row(n_layers, nullptr);
+    for (const auto &l : x.inputs.layers) {
+      if (l.layer < 0 || l.layer >= n_layers || row[l.layer])
+        throw std::runtime_error("event_file_set_event: a Hits row of layer " + std::to_string(l.layer) +
+                                 " outside the tracker, or a second one");
+      row[l.layer] = &l;
+      size[l.layer] = l.idx.size();
+    }
+    // Every hit index of the event must be one of its layer's hits, and n_hits the layer's number of hits.
+    auto check_hit = [&](const char *what, int lyr, int idx) {
+      if (lyr < 0 || lyr >= n_layers || idx < 0 || idx >= size[lyr])
+        throw std::runtime_error(std::string("event_file_set_event: ") + what + " has the hit " + std::to_string(idx) +
+                                 " on layer " + std::to_string(lyr) + ", which the event's Hits do not have");
     };
-    for (const auto &l : x.truth.layers)
-      if (l.layer >= 0 && l.layer < n_layers)
-        size[l.layer] = std::max(size[l.layer], l.n_hits);
-    for (const auto &l : x.inputs.layers)
-      if (l.layer >= 0 && l.layer < n_layers)
-        size[l.layer] = std::max(size[l.layer], l.n_hits);
+    auto check_track_hit = [&](const char *what, int lyr, int idx) {
+      if (idx >= 0)
+        check_hit(what, lyr, idx);
+      else if (Hit::isFitOutlierIdx(idx))
+        check_hit(what, lyr, Hit::hitIdxOfFitOutlier(idx));
+    };
+    auto check_row = [&](const char *what, int lyr, int n_hits, const std::vector<int> &hits) {
+      if (lyr < 0 || lyr >= n_layers || n_hits != size[lyr])
+        throw std::runtime_error(std::string("event_file_set_event: a ") + what + " row of layer " +
+                                 std::to_string(lyr) + " with n_hits " + std::to_string(n_hits) +
+                                 ", not the layer's number of hits");
+      for (int h : hits)
+        check_hit(what, lyr, h);
+    };
     for (const TrackVec *tv : {&x.seeds, &x.tracks, &x.input_seeds, &x.output_tracks, &x.truth.simTracks})
       for (const Track &t : *tv)
         for (int h = 0; h < t.nTotalHits(); ++h)
-          need(t.getHitLyr(h), t.getHitIdx(h));
+          check_track_hit("a track", t.getHitLyr(h), t.getHitIdx(h));
+    for (const auto &sd : x.truth.seeds)
+      for (std::size_t h = 0; h < sd.hit_idx.size(); ++h)
+        check_track_hit("a truth seed", sd.hit_lyr[h], sd.hit_idx[h]);
+    for (const auto &l : x.truth.layers)
+      check_row("TruthHits", l.layer, l.n_hits, l.hit);
+    for (const auto &l : x.truth.sim_hit_states)
+      check_row("SimHitStates", l.layer, l.n_hits, l.hit);
+    for (const auto &l : x.hit_origin.layers)
+      check_row("TruthHitOrigin", l.layer, l.n_hits, l.hit);
 #ifdef MKFIT_TRACE
     for (const TrHitMatch &m : ev.trHitMatches_)
-      need(m.layer, m.hit);
+      check_hit("TrHitMatch", m.layer, m.hit);
     for (const TrBkFitUpdate &u : ev.trBkFitUpdates_)
-      need(u.layer, u.hit);
+      check_hit("TrBkFitUpdate", u.layer, u.hit);
 #endif
 
     // A hit without a sim track points at one shared entry with mcTrackID -1; a hit with one at its own entry.
     ev.simHitsInfo_.clear();
     ev.simHitsInfo_.emplace_back(-1, -1, -1, 0);
     std::vector<std::vector<int>> mc(n_layers);
-    for (const auto &l : x.truth.sim_hit_states)
-      if (l.layer >= 0 && l.layer < n_layers)
-        size[l.layer] = std::max(size[l.layer], l.n_hits);
     for (int l = 0; l < n_layers; ++l)
       mc[l].assign(size[l], 0);
     for (const auto &l : x.truth.layers) {
-      if (l.layer < 0 || l.layer >= n_layers)
-        continue;
       for (std::size_t k = 0; k < l.hit.size(); ++k) {
         const int id = ev.simHitsInfo_.size();
         ev.simHitsInfo_.emplace_back(l.sim[k], l.layer, l.hit[k], id);
@@ -916,8 +993,6 @@ namespace mkfit {
     ev.simTrackStates_.clear();
     if (x.truth.has_sim_hit_states) {
       for (const auto &l : x.truth.sim_hit_states) {
-        if (l.layer < 0 || l.layer >= n_layers)
-          continue;
         for (std::size_t k = 0; k < l.hit.size(); ++k)
           if (mc[l.layer][l.hit[k]] == 0) {
             const int id = ev.simHitsInfo_.size();
@@ -928,8 +1003,6 @@ namespace mkfit {
       ev.simHitStates_.assign(ev.simHitsInfo_.size(), SimHitState());
       ev.simTrackStates_.assign(ev.simHitsInfo_.size(), TrackState());
       for (const auto &l : x.truth.sim_hit_states) {
-        if (l.layer < 0 || l.layer >= n_layers)
-          continue;
         for (std::size_t k = 0; k < l.hit.size(); ++k) {
           const int id = mc[l.layer][l.hit[k]];
           ev.simHitStates_[id] = SimHitState(l.x[k], l.y[k], l.z[k], l.px[k], l.py[k], l.pz[k]);
@@ -940,19 +1013,14 @@ namespace mkfit {
         }
       }
     }
-    // The hits: those of Hits as the writing job had them, an empty Hit at every other index.
     ev.layerHits_.assign(n_layers, HitVec());
     for (int l = 0; l < n_layers; ++l) {
-      ev.layerHits_[l].reserve(size[l]);
-      for (int i = 0; i < size[l]; ++i)
-        ev.layerHits_[l].emplace_back(SVector3(), SMatrixSym33(), mc[l][i]);
-    }
-    for (const auto &l : x.inputs.layers) {
-      if (l.layer < 0 || l.layer >= n_layers)
+      if (!row[l])
         continue;
-      const bool pix = l.layer < Config::TrkInfo.n_layers() && Config::TrkInfo[l.layer].is_pixel();
-      for (int k = 0; k < (int)l.idx.size(); ++k)
-        ev.layerHits_[l.layer][l.idx[k]] = x.inputs.make_hit(l, k, pix, mc[l.layer][l.idx[k]]);
+      const bool pix = l < Config::TrkInfo.n_layers() && Config::TrkInfo[l].is_pixel();
+      ev.layerHits_[l].reserve(size[l]);
+      for (int k = 0; k < size[l]; ++k)
+        ev.layerHits_[l].push_back(x.inputs.make_hit(*row[l], k, pix, mc[l][k]));
     }
 
     if (!x.has_truth) {

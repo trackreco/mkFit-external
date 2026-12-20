@@ -1670,7 +1670,7 @@ namespace mkfit {
 
     const int n_layers = Config::TrkInfo.n_layers();
     for (int i = 0; i < (int) fevs.size(); ++i) {
-      // One Event at a time: a loaded event of cmsRun holds every index of its cluster collections.
+      // One Event at a time.
       Event ev(i + 1, n_layers);
       EventFileExtras &x = extras[i];
       event_file_set_event(ev, x, n_layers);
@@ -1690,6 +1690,21 @@ namespace mkfit {
              event_file_tracks_hash(x.output_tracks), ev.seedTracks_.size(), event_file_tracks_hash(ev.seedTracks_),
              ev.simTracks_.size(), x.has_truth ? "" : " (no truth)", event_file_tracks_hash(ev.simTracks_),
              event_file_hits_digest(ev).c_str());
+      // The positions of the tracks' hits through the file's indices, as CmsJuice's writer prints them through
+      // CMSSW's (MKFITJUICE hitpos).
+      const std::pair<const char *, const TrackVec *> tables[4] = {
+          {"InputSeeds", x.has_input_seeds ? &x.input_seeds : nullptr},
+          {"OutputTracks", x.has_output_tracks ? &x.output_tracks : nullptr},
+          {"Seeds", x.has_seeds ? &x.seeds : nullptr},
+          {"Tracks", x.has_tracks ? &x.tracks : nullptr}};
+      for (const auto &[table, tv] : tables) {
+        if (!tv)
+          continue;
+        const EventFileHitPositions p = event_file_hit_positions(*tv, ev);
+        printf("EVENTFILE hitpos %u:%u:%llu %s %s pass=%d tracks=%lld hits=%lld hash=%016llx\n", fevs[i].run,
+               fevs[i].lumi, (unsigned long long) fevs[i].event, fevs[i].module.c_str(), table, fevs[i].pass,
+               p.n_tracks, p.n_hits, (unsigned long long) p.hash);
+      }
       // The Event has copied what it needs; free this event's extras before the next one.
       x = EventFileExtras();
     }

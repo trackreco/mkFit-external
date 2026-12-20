@@ -149,7 +149,7 @@ namespace mkfit {
         auto model = ROOT::RNTupleModel::Create();
         key.make(*model);
         layer = model->MakeField<std::int32_t>("layer");
-        n_hits = model->MakeField<std::int32_t>("n_hits", "1 + the largest index of a hit in the layer");
+        n_hits = model->MakeField<std::int32_t>("n_hits", "the number of the layer's hits in Hits");
         hit = model->MakeField<std::vector<std::int32_t>>("hit", "indices of the hits that have a sim track");
         sim = model->MakeField<std::vector<std::int32_t>>("sim", "their sim track, an index into SimTracks");
         writer = ROOT::RNTupleWriter::Append(std::move(model), "TruthHits", dir, write_options());
@@ -196,13 +196,8 @@ namespace mkfit {
       }
     };
 
-    // The packed charge slot back from Hit::stripChargePerCM(), which is 0 for slot 0 and ((slot - 1) << 3) +
-    // kStripMinChargePerCM otherwise (Hit has no accessor for the slot), as CmsJuice's MkFitJuiceInputs recovers it.
-    std::uint8_t charge_slot_of_pcm(unsigned int cpcm) {
-      return cpcm == 0 ? 0 : ((cpcm - Hit::stripMinChargePerCM()) >> 3) + 1;
-    }
-
-    // Hits, Inputs and Geometry. Names, types and descriptions as in CmsJuice's JuiceWriter.
+    // Hits, Inputs and Geometry. Names, types and descriptions as in CmsJuice's JuiceWriter; Inputs without its
+    // eoh_label, bs_label, bsp_label and bsp_ fields.
     struct HitsTuple {
       KeyFields key;
       std::shared_ptr<std::int32_t> layer, n_hits;
@@ -210,17 +205,19 @@ namespace mkfit {
       std::shared_ptr<std::vector<float>> x, y, z;
       std::shared_ptr<std::vector<std::array<float, 6>>> err;
       std::shared_ptr<std::vector<std::uint32_t>> detid;
-      std::shared_ptr<std::vector<std::uint16_t>> det_in_layer, charge_pcm;
-      std::shared_ptr<std::vector<std::uint8_t>> span_rows, span_cols, charge_raw;
+      std::shared_ptr<std::vector<std::uint16_t>> det_in_layer;
+      std::shared_ptr<std::vector<std::uint8_t>> charge_slot, span_rows, span_cols;
       std::unique_ptr<ROOT::RNTupleWriter> writer;
 
       void open(TDirectory &dir) {
         auto model = ROOT::RNTupleModel::Create();
         key.make(*model);
         layer = model->MakeField<std::int32_t>("layer");
-        n_hits = model->MakeField<std::int32_t>("n_hits", "1 + the largest index of a hit in the layer");
+        n_hits = model->MakeField<std::int32_t>("n_hits", "the number of hits in the row");
         idx = model->MakeField<std::vector<std::int32_t>>(
-            "idx", "the hit's index as the records use it, the cluster's index in its cluster collection");
+            "idx",
+            "CMSSW's index of the hit, its cluster's index in its cluster collection, increasing; the hit's position "
+            "in the row is its index in the file");
         x = model->MakeField<std::vector<float>>("x", "Hit::x()");
         y = model->MakeField<std::vector<float>>("y", "Hit::y()");
         z = model->MakeField<std::vector<float>>("z", "Hit::z()");
@@ -228,13 +225,12 @@ namespace mkfit {
             "err", "Hit::errArray(), the symmetric 3x3 covariance: xx, xy, yy, xz, yz, zz");
         detid = model->MakeField<std::vector<std::uint32_t>>("detid", "the CMSSW DetId of the hit's module");
         det_in_layer = model->MakeField<std::vector<std::uint16_t>>("det_in_layer", "Hit::detIDinLayer()");
-        charge_pcm = model->MakeField<std::vector<std::uint16_t>>("charge_pcm", "Hit::stripChargePerCM()");
+        charge_slot = model->MakeField<std::vector<std::uint8_t>>(
+            "charge_slot",
+            "Hit::chargeSlot(), the packed charge; pixels: charge per cm in units of Hit::kPixelChargeUnit, 254 that "
+            "or more, 255 unknown; outer tracker: what Hit::stripChargePerCM() decodes");
         span_rows = model->MakeField<std::vector<std::uint8_t>>("span_rows", "Hit::spanRows()");
         span_cols = model->MakeField<std::vector<std::uint8_t>>("span_cols", "Hit::spanCols()");
-        charge_raw = model->MakeField<std::vector<std::uint8_t>>(
-            "charge_raw",
-            "the packed charge slot charge_pcm decodes; pixels: charge per cm in units of Hit::kPixelChargeUnit, 254 "
-            "that or more, 255 unknown");
         writer = ROOT::RNTupleWriter::Append(std::move(model), "Hits", dir, write_options());
       }
       void fill(const EventFileEvent &ev, int p, const std::vector<EventFileInputs::LayerHits> &v) {
@@ -249,14 +245,9 @@ namespace mkfit {
           *err = l.err;
           *detid = l.detid;
           *det_in_layer = l.det_in_layer;
-          *charge_pcm = l.charge_pcm;
+          *charge_slot = l.charge_slot;
           *span_rows = l.span_rows;
           *span_cols = l.span_cols;
-          // From charge_pcm, which decodes the same slot one to one, so that the row is whole also for hits that
-          // came without charge_raw.
-          charge_raw->resize(l.charge_pcm.size());
-          for (std::size_t k = 0; k < l.charge_pcm.size(); ++k)
-            (*charge_raw)[k] = charge_slot_of_pcm(l.charge_pcm[k]);
           writer->Fill();
         }
       }
@@ -276,10 +267,11 @@ namespace mkfit {
         for (int i = 0; i < 8; ++i)
           bs[i] = model->MakeField<float>(kEventFileBeamSpotNames[i],
                                           "the beam spot of mkFit's EventOfHits (mkfit::BeamSpot)");
-        n_hits_pixel =
-            model->MakeField<std::int32_t>("n_hits_pixel", "size of the pixel hit vector, the pixel layers' index space");
+        n_hits_pixel = model->MakeField<std::int32_t>(
+            "n_hits_pixel", "size of the CMSSW pixel hit vector, the range of CMSSW's pixel hit indices");
         n_hits_outer = model->MakeField<std::int32_t>(
-            "n_hits_outer", "size of the outer-tracker hit vector, the outer layers' index space");
+            "n_hits_outer",
+            "size of the CMSSW outer-tracker hit vector, the range of CMSSW's outer-tracker hit indices");
         n_phi_bins = model->MakeField<std::int32_t>("n_phi_bins", "phi bins of a LayerOfHits");
         dead_layer =
             model->MakeField<std::vector<std::int32_t>>("dead_layer", "the layer of each dead bin of the EventOfHits");
@@ -348,7 +340,7 @@ namespace mkfit {
         auto model = ROOT::RNTupleModel::Create();
         key.make(*model);
         layer = model->MakeField<std::int32_t>("layer");
-        n_hits = model->MakeField<std::int32_t>("n_hits", "1 + the largest index of a hit in the layer");
+        n_hits = model->MakeField<std::int32_t>("n_hits", "the number of the layer's hits in Hits");
         hit = model->MakeField<std::vector<std::int32_t>>("hit", "indices of the hits with simulated charge");
         sim = model->MakeField<std::vector<std::int32_t>>(
             "sim", "the sim track (index into SimTracks) of the signal SimTrack with most of the charge, -1 none");
@@ -409,6 +401,8 @@ namespace mkfit {
   struct TraceFileWriter::Impl {
     std::unique_ptr<TFile> file;
 
+    std::unique_ptr<ROOT::RNTupleWriter> format;
+
     RecordTuple<TrCandMeta> metas;
     RecordTuple<TrCandStage> stages;
     RecordTuple<TrCandState> states;
@@ -442,6 +436,21 @@ namespace mkfit {
     if (!m_impl->file || m_impl->file->IsZombie())
       throw std::runtime_error("TraceFileWriter: cannot create " + fname);
     TDirectory &dir = *m_impl->file;
+
+    // Format first, with its one entry, as CmsJuice's JuiceWriter writes it.
+    {
+      auto model = ROOT::RNTupleModel::Create();
+      auto version =
+          model->MakeField<std::int32_t>("version", "the version of the file's layout, JuiceWriter::kFormatVersion");
+      auto hit_index = model->MakeField<std::string>(
+          "hit_index",
+          "what a hit index in the file is, JuiceWriter::kHitIndex: the hit's position in the Hits row of its layer, "
+          "event and module");
+      m_impl->format = ROOT::RNTupleWriter::Append(std::move(model), kEventFileFormatName, dir, write_options());
+      *version = kEventFileFormatVersion;
+      *hit_index = kEventFileHitIndex;
+      m_impl->format->Fill();
+    }
 
     m_impl->metas.open(kTraceFileRecordNames[0], dir);
     m_impl->stages.open(kTraceFileRecordNames[1], dir);
@@ -549,6 +558,7 @@ namespace mkfit {
     TDirectory::TContext context;
     Impl &I = *m_impl;
     // Destroying a writer commits its RNTuple into the file.
+    I.format.reset();
     I.metas.writer.reset();
     I.stages.writer.reset();
     I.states.writer.reset();
@@ -636,6 +646,7 @@ namespace mkfit {
                                     const std::vector<EventFileEvent> &events,
                                     const std::function<TraceStore *(int)> &store_for) {
     const auto t0 = std::chrono::steady_clock::now();
+    event_file_check_format(fname);
     TraceFileLoadInfo info;
 
     std::map<Key, int> index;
@@ -698,10 +709,9 @@ namespace mkfit {
           r.err.push_back({{e[0], e[1], e[2], e[3], e[4], e[5]}});
           r.detid.push_back((int)h.detIDinLayer() < li.n_modules() ? li.module_info(h.detIDinLayer()).detid : 0);
           r.det_in_layer.push_back(h.detIDinLayer());
-          r.charge_pcm.push_back(h.stripChargePerCM());
+          r.charge_slot.push_back(h.chargeSlot());
           r.span_rows.push_back(h.spanRows());
           r.span_cols.push_back(h.spanCols());
-          r.charge_raw.push_back(charge_slot_of_pcm(h.stripChargePerCM()));
         }
       }
       in.beam_spot = ev.beamSpot_;

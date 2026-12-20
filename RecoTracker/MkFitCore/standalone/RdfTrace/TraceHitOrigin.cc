@@ -209,7 +209,7 @@ namespace mkfit {
               "in Hits\n", n_rows, origin.size(), n_hits_file);
       Counts all, by_part[kNPart];
       for (const auto &l : x.inputs.layers)
-        for (int idx : l.idx) {
+        for (int idx = 0; idx < (int)l.idx.size(); ++idx) {
           add(all, l.layer, idx);
           add(by_part[part_of(l.layer)], l.layer, idx);
         }
@@ -319,7 +319,14 @@ namespace mkfit {
     // ---- 3. Way 1 against the sample.
     if (sample && x.has_inputs) {
       const int npix = x.inputs.n_hits_pixel;
-      std::unordered_map<std::int64_t, int> smp;  // (layer, cmsRun index) -> the sample's label, -1 none
+      // The file's hits by their index in CMSSW (Hits' idx), the key of the sample's hits.
+      std::unordered_map<std::int64_t, int> pos_of_key;  // (layer, CMSSW index) -> the file's index
+      for (const auto &l : x.inputs.layers)
+        for (std::size_t k = 0; k < l.idx.size(); ++k)
+          pos_of_key[hkey(l.layer, l.idx[k])] = k;
+      // (layer, the file's index) -> the sample's label, -1 none; a sample hit that is not in the file's Hits under
+      // (layer, -1 - its CMSSW index), which no hit of the file has.
+      std::unordered_map<std::int64_t, int> smp;
       std::unordered_map<std::int64_t, const Hit *> smp_hit;
       long long n_smp = 0, n_out = 0;
       for (int l = 0; l < (int)sample->layerHits_.size() && l < n_layers; ++l) {
@@ -333,14 +340,16 @@ namespace mkfit {
             continue;
           }
           const int lab = id < (int)sample->simHitsInfo_.size() ? sample->simHitsInfo_[id].mcTrackID() : -1;
-          smp[hkey(l, idx)] = lab;
-          smp_hit[hkey(l, idx)] = &h;
+          auto p = pos_of_key.find(hkey(l, idx));
+          const std::int64_t k = hkey(l, p == pos_of_key.end() ? -1 - idx : p->second);
+          smp[k] = lab;
+          smp_hit[k] = &h;
         }
       }
       long long n_map = 0, n_pos_eq = 0, n_no_smp = 0;
       for (const auto &l : x.inputs.layers)
         for (std::size_t k = 0; k < l.idx.size(); ++k) {
-          auto it = smp_hit.find(hkey(l.layer, l.idx[k]));
+          auto it = smp_hit.find(hkey(l.layer, (int)k));
           if (it == smp_hit.end()) {
             ++n_no_smp;
             continue;

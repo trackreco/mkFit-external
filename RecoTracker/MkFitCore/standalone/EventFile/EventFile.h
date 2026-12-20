@@ -7,28 +7,34 @@
 // its layout field by field), read into standalone Event objects. Compiled in every
 // build with ROOT. The layout is JuiceWriter's: a change there must be made here too.
 //
-// Every RNTuple of the file is keyed by run, lumi, event, module (the label of the
-// MkFitProducer) and pass (how often the job wrote that key before; each group of
-// tables below counts its passes on its own). Read here:
+// A file starts with the RNTuple Format, one entry: version and hit_index. Every
+// reading call checks it first (event_file_check_format()) and refuses a file
+// without it, or with another version or hit_index than kEventFileFormatVersion
+// and kEventFileHitIndex. A hit index in the file is the hit's position in the
+// Hits row of its layer, event and module; Hits' idx keeps the hit's index in
+// CMSSW, the index of its cluster in its cluster collection.
+//
+// Every other RNTuple of the file is keyed by run, lumi, event, module (the label
+// of the MkFitProducer) and pass (how often the job wrote that key before; each
+// group of tables below counts its passes on its own). Read here:
 //
 // - mkFit's inputs (cmsRun: the module MkFitJuiceInputs; no simulation needed):
-//   Hits (one entry per layer: layer, n_hits, and per hit idx, x, y, z, err,
-//   detid, det_in_layer, charge_pcm, span_rows, span_cols, and in files since
-//   2026-12-15 charge_raw, the packed 8-bit charge slot that charge_pcm
-//   decodes: for a pixel hit its cluster charge per cm of sensor thickness in
-//   units of Hit::kPixelChargeUnit), Inputs (one entry per event: the beam spot
-//   bs_*, n_hits_pixel, n_hits_outer, the dead bins n_phi_bins, dead_layer,
+//   Hits (one entry per layer: layer, n_hits, and per hit, in increasing order
+//   of idx, idx, x, y, z, err, detid, det_in_layer, charge_slot, span_rows,
+//   span_cols; charge_slot is the packed 8-bit charge, for a pixel hit its
+//   cluster charge per cm of sensor thickness in units of
+//   Hit::kPixelChargeUnit), Inputs (one entry per event: the beam spot bs_*,
+//   n_hits_pixel, n_hits_outer, the dead bins n_phi_bins, dead_layer,
 //   dead_q_bin, dead_phi_bin, and geom_md5, geom_version), Geometry (one entry
 //   per distinct geometry: md5, version, bin, the bytes of
-//   TrackerInfo::write_bin_file()) and, in files since 2026-12-17, InputSeeds
-//   (one entry per seed given to mkFit, before its seed cleaning, with the
-//   fields of Seeds below; idx is the seed's index in the input seed collection).
-//   In files written by CmsJuice since 2026-12-20 also: OutputTracks
-//   (one entry per output track of the MkFitProducer, after its duplicate
-//   cleaner, with the fields of Seeds; idx is the track's index in the
-//   producer's output; unlike Tracks it needs no trace build) and ModuleConfig
-//   (one entry per MkFitProducer label, keyed by the module's first inputs:
-//   json_path, json_md5, building_routine, seed_cleaning, remove_duplicates,
+//   TrackerInfo::write_bin_file()), InputSeeds (one entry per seed given to
+//   mkFit, before its seed cleaning, with the fields of Seeds below; idx is the
+//   seed's index in the input seed collection), OutputTracks (one entry per
+//   output track of the MkFitProducer, after its duplicate cleaner, with the
+//   fields of Seeds; idx is the track's index in the producer's output; unlike
+//   Tracks it needs no trace build) and ModuleConfig (one entry per
+//   MkFitProducer label, keyed by the module's first inputs: json_path,
+//   json_md5, building_routine, seed_cleaning, remove_duplicates,
 //   backward_fit_in_cmssw).
 // - the truth, when the writing job had it (cmsRun: the module MkFitJuiceTruthTP),
 //   with passes of its own: TruthHits (one entry per layer: layer, n_hits, hit,
@@ -36,7 +42,7 @@
 //   of Seeds; a sim track's label is its index) and TruthSeeds (one entry per
 //   input seed: seed, sim, sim_frac, best_sim, best_frac). These are the truth
 //   source "tp".
-// - the truth of other sources (since 2026-11-26; cmsRun: MkFitJuiceTruthNtuple
+// - the truth of other sources (cmsRun: MkFitJuiceTruthNtuple
 //   writes "ntuple", MkFitJuiceTruthSim "sim" and "simanc"): TruthHits_<source>
 //   and SimTracks_<source> with the fields of TruthHits and SimTracks,
 //   TruthSeeds_<source> with those of TruthSeeds and the input seed's hits
@@ -46,10 +52,10 @@
 //   chosen by name; event_file_truth_sources() lists those of a file.
 // - the origin of each hit's charge, when the writing job had it (cmsRun: the
 //   module MkFitJuiceHitOrigin), with passes of its own: TruthHitOrigin (one
-//   entry per layer: layer, n_hits, and per hit with simulated charge hit, sim,
-//   f_own, f_sec, f_pu, f_unm, cls, sec_pdg, sec_proc, and in files since
-//   2026-11-24 the pileup's part f_pu_own, f_pu_sec, f_pu_unm, cls_all, sim_all,
-//   sec_pdg_all, sec_proc_all). CmsJuice's JuiceWriter.h says what they mean.
+//   entry per layer: layer, n_hits, and per hit with simulated charge: hit, sim,
+//   f_own, f_sec, f_pu, f_unm, cls, sec_pdg, sec_proc, and the pileup's part
+//   f_pu_own, f_pu_sec, f_pu_unm, cls_all, sim_all, sec_pdg_all, sec_proc_all).
+//   CmsJuice's JuiceWriter.h says what they mean.
 // - in a file with a trace (written by a build with MKFIT_TRACE): the RNTuple
 //   Events, one entry per traced event: the five key fields, n_seeds_in,
 //   n_seeds, n_tracks, n_TrCandMeta ... n_TrBkFitUpdate (the record counts)
@@ -64,9 +70,8 @@
 // reads everything above but Events, the records and Geometry (event_file_geometries()
 // reads that) into one EventFileExtras per event, and refuses an event made with
 // another geometry than the job's unless told to allow it; event_file_set_event()
-// gives the extras to an Event. A file without some of the tables (written before
-// they existed, or by a job without their module) still loads; its events have
-// none of them.
+// gives the extras to an Event. A file without some of the tables (written by a
+// job without their module) still loads; its events have none of them.
 //
 // In a trace build, RdfTrace/TraceFile.h's trace_file_load() loads the records of
 // a file with a trace into the same Event objects, before event_file_set_event(), which
@@ -86,7 +91,11 @@ namespace mkfit {
 
   class Event;
 
-  // RNTuple and field names that the reading here shares with TraceFileWriter (RdfTrace/TraceFile.h).
+  // RNTuple and field names, and the Format entry, that the reading here shares with TraceFileWriter
+  // (RdfTrace/TraceFile.h); CmsJuice's JuiceWriter has the same.
+  extern const char *const kEventFileFormatName;                         // "Format"
+  extern const int kEventFileFormatVersion;                              // 1
+  extern const char *const kEventFileHitIndex;                           // "position_in_hits_row"
   extern const char *const kEventFileEventsName;                         // "Events"
   extern const std::array<const char *, 7> kEventFileRecordCountNames;  // Events' n_TrCandMeta ... n_TrBkFitUpdate
   extern const std::array<const char *, 8> kEventFileBeamSpotNames;     // Inputs' bs_x ... bs_dydz
@@ -114,7 +123,7 @@ namespace mkfit {
   struct EventFileTruth {
     struct LayerHits {
       int layer = -1;
-      int n_hits = 0;        // 1 + the largest index of a hit in the layer
+      int n_hits = 0;        // the number of the layer's hits in Hits
       std::vector<int> hit;  // indices of the hits that have a sim track
       std::vector<int> sim;  // their sim track, an index into simTracks
     };
@@ -147,31 +156,30 @@ namespace mkfit {
 
   // mkFit's inputs of one event: Hits and Inputs.
   struct EventFileInputs {
+    // A layer's hits; a hit's index in the file and in the Event is its position here.
     struct LayerHits {
       int layer = -1;
-      int n_hits = 0;  // 1 + the largest index of a hit in the layer
-      std::vector<int> idx;  // the index the records use (cmsRun: the cluster's index in its collection)
+      int n_hits = 0;  // the number of hits in the row
+      std::vector<int> idx;  // the hit's index in CMSSW (the cluster's index in its collection), increasing
       std::vector<float> x, y, z;
       std::vector<std::array<float, 6>> err;  // Hit::errArray(): xx, xy, yy, xz, yz, zz
       std::vector<std::uint32_t> detid;       // CMSSW DetId of the module
-      std::vector<std::uint16_t> det_in_layer, charge_pcm;
-      std::vector<std::uint8_t> span_rows, span_cols;
-      // The packed charge slot that charge_pcm decodes. For a pixel hit: the cluster charge per cm in units of
+      std::vector<std::uint16_t> det_in_layer;
+      // Hit::chargeSlot(), the packed charge. For a pixel hit: the cluster charge per cm in units of
       // Hit::kPixelChargeUnit, Hit::kPixelChargeMax for that or more, Hit::kPixelChargeUnknown when not known.
-      // Empty when the file has no charge_raw (written before 2026-12-15).
-      std::vector<std::uint8_t> charge_raw;
+      std::vector<std::uint8_t> charge_slot;
+      std::vector<std::uint8_t> span_rows, span_cols;
     };
     std::vector<LayerHits> layers;  // Hits
 
     BeamSpot beam_spot;  // the EventOfHits' beam spot
-    int n_hits_pixel = 0, n_hits_outer = 0;  // index spaces of the pixel and the outer-tracker layers
+    int n_hits_pixel = 0, n_hits_outer = 0;  // ranges of CMSSW's pixel and outer-tracker hit indices
     int n_phi_bins = 0;                      // phi bins of a LayerOfHits
     std::vector<int> dead_layer, dead_q_bin, dead_phi_bin;  // the EventOfHits' dead bins
     std::string geom_md5, geom_version;  // the md5 of TrackerInfo::write_bin_file() of the writing job, and its stamp
 
-    // The Hit of entry k of layer row lr, as the writing job had it (mcHitID as given). A pixel hit gets the charge
-    // slot of charge_raw, bit for bit; without charge_raw it gets Hit::kPixelChargeUnknown, as every pixel hit did
-    // before. A strip hit gets the charge of charge_pcm.
+    // The Hit of entry k of layer row lr, as the writing job had it (mcHitID as given): set up as a pixel or a
+    // strip hit, then given the charge slot of charge_slot (Hit::setChargeSlot()).
     Hit make_hit(const LayerHits &lr, int k, bool is_pixel, int mc_hit_id = -1) const;
   };
 
@@ -196,7 +204,7 @@ namespace mkfit {
     enum Class { kNone = 0, kOwn = 1, kSecondary = 2, kUnknown = 3 };
     struct LayerHits {
       int layer = -1;
-      int n_hits = 0;        // 1 + the largest index of a hit in the layer
+      int n_hits = 0;        // the number of the layer's hits in Hits
       std::vector<int> hit;  // indices of the hits with simulated charge
       std::vector<int> sim;  // sim track (index into SimTracks, the source "tp") with most signal charge, -1 none
       std::vector<float> f_own, f_sec, f_pu, f_unm;
@@ -313,12 +321,14 @@ namespace mkfit {
   // input seeds (InputSeeds), as a standalone sample has them, and there is no
   // iteration record; without either, seedTracks_ is empty.
   //
-  // With inputs the Event gets their beam spot. With truth or hits, layerHits_
-  // get one Hit per index of the layer: with hits, the hits of Hits (position,
-  // covariance, packed data) and empty Hits for the indices between them;
-  // without, empty Hits. A layer's index space is what the truth and the hits
-  // say, enlarged to every hit index a track (seeds, tracks, input seeds, output
-  // tracks, sim tracks) holds. With truth a hit's mcHitID points at an entry of
+  // With inputs the Event gets their beam spot. With hits, layerHits_ get the
+  // hits of Hits, one vector per layer in the order of its row (position,
+  // covariance, packed data), as a standalone sample has them: a hit's index is
+  // its position in its layer's vector. Throws for an event with truth and
+  // without Hits, when a hit index of a track (seeds, tracks, input seeds,
+  // output tracks, sim tracks, truth seeds), of the truth or of the hit origin
+  // is not one of its layer's hits, and when a table's n_hits differs from the
+  // layer's number of hits. With truth a hit's mcHitID points at an entry of
   // simHitsInfo_ with the hit's sim track (the others at one shared entry with
   // mcTrackID -1), simTracks_ get the sim tracks, their hit lists filtered by
   // filterOutMislabeledHitsInSimTracks(), and the iteration record's seeds,
@@ -330,15 +340,15 @@ namespace mkfit {
   // every hit points at the shared entry.
   //
   // The trace, in a trace build only: the records (loaded by
-  // RdfTrace/TraceFile.h's trace_file_load() before this call) enlarge the
-  // index spaces too, to every hit index of a TrHitMatch and a TrBkFitUpdate. A
-  // meta loaded with iteration -1 (a file from before TrCandMeta::iteration)
-  // gets 0, and so does a stage with iteration_idx -1. For an event with a trace
-  // (has_trace), with truth the Event is then left as Shell::ProcessEventStd()
-  // leaves it: apply_trace_truth() with the Event as the source,
-  // build_trace_maps_etc(). Without truth, build_trace_maps() runs, and trSeeds_,
-  // trSeedIdxByMeta_ and trMetaBySeed_ are filled from the record as
-  // build_trace_maps_etc() fills them; the records stay as loaded.
+  // RdfTrace/TraceFile.h's trace_file_load() before this call) are checked too:
+  // the hit index of every TrHitMatch and TrBkFitUpdate must be one of its
+  // layer's hits. A meta loaded with iteration -1 gets 0, and so does a stage
+  // with iteration_idx -1.
+  // For an event with a trace (has_trace), with truth the Event is then left as
+  // Shell::ProcessEventStd() leaves it: apply_trace_truth() with the Event as
+  // the source, build_trace_maps_etc(). Without truth, build_trace_maps() runs,
+  // and trSeeds_, trSeedIdxByMeta_ and trMetaBySeed_ are filled from the record
+  // as build_trace_maps_etc() fills them; the records stay as loaded.
   //
   // n_layers: the tracker's (Config::TrkInfo, which also says which layers are
   // pixel ones).
@@ -372,6 +382,22 @@ namespace mkfit {
   // with the Event written: the number of hits and a hash over each hit's
   // layer, index, position, covariance and packed data (not mcHitID).
   std::string event_file_hits_digest(const Event &ev);
+
+  // Throws std::runtime_error, naming the file and what is missing or different, unless the file has the Format
+  // entry with kEventFileFormatVersion and kEventFileHitIndex.
+  void event_file_check_format(const std::string &fname);
+
+  // The hash of the positions of the hits of tracks, taken through their hit indices and a loaded Event's
+  // layerHits_, as CmsJuice's writer takes it through CMSSW's indices and the CMSSW hit vectors
+  // (JuiceWriter::HitPositions): FNV-1a (64 bits) over each track in order and each of its entries in order that is
+  // a hit (an index >= 0, or a fit outlier's hit): the layer (int32), 1 for a fit outlier else 0 (one byte), and x,
+  // y, z (float). Equal hashes on both sides check the file's numbering of the hits without using an index. Throws
+  // when a hit is not in layerHits_.
+  struct EventFileHitPositions {
+    long long n_tracks = 0, n_hits = 0;
+    std::uint64_t hash = 0;
+  };
+  EventFileHitPositions event_file_hit_positions(const TrackVec &tracks, const Event &ev);
 
 }  // namespace mkfit
 

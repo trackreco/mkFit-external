@@ -361,10 +361,13 @@ namespace mkfit {
     // seeds (InputSeeds) against n_seeds_in, the output tracks (OutputTracks),
     // the seeds the Event got, the sim tracks, and event_file_hits_digest() as
     // the "TRACEFILE hits" lines of TraceReadFile() print it; with a hash of each
-    // of the four track vectors (label, state, chi2, score, hits). Before that,
-    // one line per geometry of the file, against this run's, and one
-    // EVENTFILE-CONFIG line per module (ModuleConfig). A file made with another
-    // geometry than this run's throws, unless allow_other_geometry.
+    // of the four track vectors (label, state, chi2, score, hits). Then one
+    // "EVENTFILE hitpos" line per table of tracks the event has (InputSeeds,
+    // OutputTracks, Seeds, Tracks): event_file_hit_positions(), to compare with
+    // the "MKFITJUICE hitpos" lines of the writing job. Before that, one line
+    // per geometry of the file, against this run's, and one EVENTFILE-CONFIG
+    // line per module (ModuleConfig). A file made with another geometry than
+    // this run's throws, unless allow_other_geometry.
     void EventFileRead(const char *fname, const char *truth_source = "tp", const char *module = "",
                        bool allow_other_geometry = false);
 

@@ -6,8 +6,9 @@
 //
 // - A, a traced event loaded from a trace file of cmsRun (RdfTrace/TraceFile.h,
 //   with its seeds, tracks and truth from EventFile/EventFile.h). A hit index
-//   there is the cluster's index in its whole collection, the pixel or the
-//   outer-tracker one.
+//   there is the hit's position in its layer's Hits row; the hit's key is the
+//   index of its cluster in its whole collection, the pixel or the
+//   outer-tracker one, which Hits keeps (idx).
 // - B, the standalone's traced search of the same event from a .bin sample
 //   (Shell::ProcessEventStd()). A hit index there is the hit's position in its
 //   layer's hit vector; Hit::mcHitID() is the tracking ntuple's hit index as
@@ -68,11 +69,11 @@ namespace mkfit {
   void trace_compare_same_event(const Event &A, const EventFileExtras &xa, const Event &B,
                                 const TraceCompareOptions &opt);
 
-  // Fills out with the tracks of in, which carry A's hit indices (the cluster
-  // index), as tracks of B: each hit index replaced by the index of B's hit with
-  // that key in the same layer, or -1 when B has none. With xa that has A's
-  // hits, by the map from them (above); else by B's mcHitID. Returns the number
-  // of tracks with a hit set to -1.
+  // Fills out with the tracks of in, which carry A's hit indices, as tracks of
+  // B: each hit index replaced by the index of B's hit with the same key in the
+  // same layer, or -1 when B has none. The keys of A's hits come from xa's Hits,
+  // through the map from them (above); without them every hit gets -1. Returns
+  // the number of tracks with a hit set to -1.
   int trace_compare_map_tracks_to_b(const TrackVec &in, const Event &B, TrackVec &out,
                                     const EventFileExtras *xa = nullptr);
 

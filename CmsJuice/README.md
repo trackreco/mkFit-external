@@ -65,7 +65,7 @@ the file when it writes it: those of the tracks (`Seeds`, `Tracks`, `SimTracks*`
 `TruthSeeds_<source>`), of the truth and hit-origin tables, and of the trace's hit matches and backward-fit updates.
 A table of an event that comes before `MkFitJuiceInputs` gives the event's hits waits in the writer until then, so a
 job that writes the truth, the hit origin or the trace must write the inputs too; otherwise the job fails at the end
-of the event.
+of the event. A reader refuses a file without `Format`.
 
 The layout, field by field, is in `MkFit/interface/JuiceWriter.h`; it is the one description, kept with the code that
 writes it.
@@ -74,17 +74,18 @@ writes it.
 
 `RecoTracker/MkFitCore/standalone/EventFile/EventFile`, compiled in every standalone build with ROOT, reads the file
 into the standalone's `Event`s, one per event: the entries of `Events` in a file with a trace, else those of `Inputs`.
-Each `Event` gets the hits, the beam spot and the truth of a chosen source. A file with a trace gives it the cleaned
-seeds (`Seeds`) and one iteration record, with mkFit's tracks of the trace (`Tracks`) as the record's final tracks; a
-file without a trace gives it the input seeds (`InputSeeds`). The output tracks (`OutputTracks`) and the module's
-settings (`ModuleConfig`) are read when the file has them. A module label selects the events of one `MkFitProducer`. An
-event made with another geometry than the job's is refused unless the caller allows it. `Shell::EventFileRead()` prints
-a line per event.
+Each `Event` gets the hits, one vector per layer in the order of `Hits`, as a standalone sample has them, the beam spot
+and the truth of a chosen source. A file with a trace gives it the cleaned seeds (`Seeds`) and one iteration record,
+with mkFit's tracks of the trace (`Tracks`) as the record's final tracks; a file without a trace gives it the input
+seeds (`InputSeeds`). The output tracks (`OutputTracks`) and the module's settings (`ModuleConfig`) are read when the
+file has them. A module label selects the events of one `MkFitProducer`. An event made with another geometry than the
+job's is refused unless the caller allows it. `Shell::EventFileRead()` prints a line per event.
 
 `RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile`, in trace builds, adds the trace's records to the same `Event`s;
 `Shell::TraceReadFile()` loads a file and runs `AnRun` over it, and `TraceCompare`, `TraceTruthCompare` and
-`TraceHitOrigin` compare a file with the standalone and report on the truth. `RdfTrace/README.md`, section "Trace
-files", has the details.
+`TraceHitOrigin` compare a file with the standalone and report on the truth; they key a file's hits by the CMSSW index
+in `Hits.idx` when they match them to a standalone sample's hits. `RdfTrace/README.md`, section "Trace files", has the
+details.
 
 ## The package `CmsJuice/MkFit`
 

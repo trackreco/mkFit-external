@@ -105,6 +105,12 @@ every build with ROOT, loads each event of a file (of one module, or of all) int
 prints one line per event. `event_file_load()` refuses an event whose `Inputs` name another geometry than the job's,
 unless told to allow it; the trace tools allow it, and `s.TraceReadFile()` prints whether the geometries are the same.
 
+Every reading call first checks the file's `Format` entry and refuses a file without it, or with another version or
+hit-index convention. A hit index in the file is the hit's position in the `Hits` row of its layer, event and module,
+so a loaded `Event` has one hit vector per layer in the order of `Hits`, as a standalone sample has it. `Hits.idx`
+keeps the hit's index in CMSSW, the index of its cluster in its cluster collection. `TraceCompare`, `TraceTruthCompare`
+and `TraceHitOrigin` take a file hit's CMSSW index from there as its key when they match it to a sample's hit.
+
 - `event_file_events()` reads `Events`; `trace_file_load()` fills one
   `TraceStore` per row with that event's records and checks every record's key
   and the counts. `event_file_load()` reads the tracks and the truth.
@@ -120,20 +126,17 @@ unless told to allow it; the trace tools allow it, and `s.TraceReadFile()` print
   `mkFitTraceDigest`, so the two compare with `diff`), gives each `Event` its
   tracks and truth (`event_file_set_event()`), and runs
   `RunBasicSeedCandCheck()`, `RunSimTrackEfficiency()` and the two stage-2
-  checks. With truth, the `Event`'s `layerHits_` (one `Hit` per index of a
-  layer: the hit of `Hits` where the file has one, else an empty `Hit`; its
-  `mcHitID` pointing at its truth), `simHitsInfo_`, `simTracks_`, `seedTracks_`
-  (the cleaned seeds) and one iteration record (`Event::iterations_`, index 0:
-  the cleaned seeds, the output tracks as its final tracks, each with its seed
-  by `seed_idx` or by label) are set, the records get their truth through
-  `apply_trace_truth()` of `CmsJuice/Trace`, and `build_trace_maps_etc()` runs,
-  as after `Shell::ProcessEventStd()`; `digest_truth_fname` gets the digest
-  after that. Without truth only the index maps and the seed maps
-  (`trSeeds_`, `trSeedIdxByMeta_`, `trMetaBySeed_`) are built and the records
-  stay as loaded. Metas loaded with `iteration` -1 (files from before the
-  field) get 0. In cmsRun a layer's hit index is the cluster's index
-  in its whole cluster collection, so the layers of the one PU200 event hold
-  5.15 million `Hit`s in all for 344 thousand hits (about 250 MB).
+  checks. The `Event` gets `seedTracks_` (the cleaned seeds) and one iteration
+  record (`Event::iterations_`, index 0: the cleaned seeds, the output tracks as
+  its final tracks, each with its seed by `seed_idx` or by label) from `Seeds`
+  and `Tracks`, the beam spot from `Inputs`, and `layerHits_` (the hits of
+  `Hits`, each layer's in the order of its row) and `simHitsInfo_` from `Hits`.
+  With truth, each `mcHitID` points at the hit's truth, `simTracks_` are set,
+  the records get their truth through `apply_trace_truth()` of `CmsJuice/Trace`,
+  and `build_trace_maps_etc()` runs, as after `Shell::ProcessEventStd()`;
+  `digest_truth_fname` gets the digest after that. Without truth only the index
+  maps and the seed maps (`trSeeds_`, `trSeedIdxByMeta_`, `trMetaBySeed_`) are
+  built and the records stay as loaded. Metas loaded with `iteration` -1 get 0.
 - Build: the records are read through `libMkFitRootDataFormats`'s
   dictionaries, so the build must have the writer's record layout. The CMSSW
   trace build has neither `MKFIT_TRACE_KALMAN_DEBUG` nor
@@ -146,9 +149,9 @@ unless told to allow it; the trace tools allow it, and `s.TraceReadFile()` print
 - What the records of a file from cmsRun lack: sim truth (`mc_match` false,
   `sim` -1, `mc_track_id` -2), `TrCandMeta::event` (-1; the key fields have it)
   and `TrCandState::search_id` (set by `build_trace_maps_etc()` in the
-  standalone, after the event); the truth tables give them back. A file written
-  before the tracks and the truth existed lacks the seed tracks, hits and sim
-  tracks as well. `AnRun` checks what the events carry (`AnRun::Content_e`: seed
+  standalone, after the event); with truth, `event_file_set_event()` gives them
+  back (`apply_trace_truth()`, `build_trace_maps_etc()`). A file
+  without the truth lacks the sim tracks as well. `AnRun` checks what the events carry (`AnRun::Content_e`: seed
   tracks, sim truth), skips what needs a missing part and says so in the log;
   the rest runs. `SetContentMask(0)` makes it treat events of the standalone the
   same way.

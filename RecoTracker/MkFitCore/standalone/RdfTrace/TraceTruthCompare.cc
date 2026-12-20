@@ -87,6 +87,16 @@ namespace mkfit {
       const auto r = v[key];
       return r.first == l ? r : std::pair<int, int>{-1, -1};
     };
+    // A's hit (layer, index) -> its key, the hit's index in CMSSW, from A's Hits (idx); -1 when A has no such hit.
+    std::vector<const std::vector<int> *> a_idx(nl, nullptr);
+    for (const auto &r : xa.inputs.layers)
+      if (r.layer >= 0 && r.layer < nl)
+        a_idx[r.layer] = &r.idx;
+    auto a_key = [&](int l, int i) -> int {
+      if (l < 0 || l >= nl || !a_idx[l] || i < 0 || i >= (int)a_idx[l]->size())
+        return -1;
+      return (*a_idx[l])[i];
+    };
     out("\n=== 1. hit map: B hits %d pixel, %d outer tracker; mcHitID outside the index space or twice: %lld\n",
         n_pix,
         n_ot,
@@ -116,7 +126,7 @@ namespace mkfit {
     for (const auto &row : T.layers)
       for (std::size_t k = 0; k < row.hit.size(); ++k) {
         ++n_a_lab;
-        const auto [l, i] = b_of(row.layer, row.hit[k]);
+        const auto [l, i] = b_of(row.layer, a_key(row.layer, row.hit[k]));
         if (l < 0) {
           ++n_a_unmapped;
           continue;
@@ -126,7 +136,7 @@ namespace mkfit {
     for (const auto &row : T.sim_hit_states)
       for (std::size_t k = 0; k < row.hit.size(); ++k) {
         ++n_a_st;
-        const auto [l, i] = b_of(row.layer, row.hit[k]);
+        const auto [l, i] = b_of(row.layer, a_key(row.layer, row.hit[k]));
         if (l < 0) {
           ++n_a_st_unmapped;
           continue;
@@ -325,7 +335,7 @@ namespace mkfit {
       std::vector<std::pair<int, int>> ha, hb;
       bool unm = false;
       for (int h = 0; h < a.nTotalHits(); ++h) {
-        const auto m = b_of(a.getHitLyr(h), a.getHitIdx(h));
+        const auto m = b_of(a.getHitLyr(h), a_key(a.getHitLyr(h), a.getHitIdx(h)));
         unm = unm || m.first < 0;
         ha.push_back(m);
       }
@@ -404,7 +414,7 @@ namespace mkfit {
       std::vector<std::pair<int, int>> h;
       bool ok = true;
       for (std::size_t j = 0; j < s.hit_lyr.size(); ++j) {
-        const auto m = b_of(s.hit_lyr[j], s.hit_idx[j]);
+        const auto m = b_of(s.hit_lyr[j], a_key(s.hit_lyr[j], s.hit_idx[j]));
         ok = ok && m.first >= 0;
         h.push_back(m);
       }
