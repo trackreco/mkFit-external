@@ -100,8 +100,10 @@ the layout from the standalone, apart from the tables named below. A change of J
 the two parts too. `event_file_truth_sources()` lists a file's truth sources and `event_file_load()` reads one by
 name (default "tp"); `s.TraceReadFile()`, `s.TraceHitOriginReport()` and `s.TraceCompareFile()` take the source as an
 argument of an overload. `s.TraceTruthCompare()` compares a source with the truth of a sample's event of the same
-physics event (`TraceTruthCompare.{h,cc}`). `s.EventFileRead(fname, truth_source)`, in every build with ROOT, loads
-each event of a file into an `Event`, without the records, and prints one line per event.
+physics event (`TraceTruthCompare.{h,cc}`). `s.EventFileRead(fname, truth_source, module, allow_other_geometry)`, in
+every build with ROOT, loads each event of a file (of one module, or of all) into an `Event`, without the records, and
+prints one line per event. `event_file_load()` refuses an event whose `Inputs` name another geometry than the job's,
+unless told to allow it; the trace tools allow it, and `s.TraceReadFile()` prints whether the geometries are the same.
 
 - `event_file_events()` reads `Events`; `trace_file_load()` fills one
   `TraceStore` per row with that event's records and checks every record's key

@@ -60,10 +60,15 @@ writes it.
 
 ## Reading it in the standalone
 
-`RecoTracker/MkFitCore/standalone/EventFile/EventFile`, in every standalone build with ROOT, reads the file into the
-standalone's `Event`s, one per event (of `Events` in a file with a trace, else of `Inputs`): the hits, the beam spot,
-the truth of a chosen source, and the seeds, the cleaned ones with one iteration record (the output tracks as its final
-tracks) when the file has a trace, else the input seeds. `Shell::EventFileRead()` prints a line per event.
+`RecoTracker/MkFitCore/standalone/EventFile/EventFile`, compiled in every standalone build with ROOT, reads the file
+into the standalone's `Event`s, one per event: the entries of `Events` in a file with a trace, else those of `Inputs`.
+Each `Event` gets the hits, the beam spot and the truth of a chosen source. A file with a trace gives it the cleaned
+seeds (`Seeds`) and one iteration record, with mkFit's tracks of the trace (`Tracks`) as the record's final tracks; a
+file without a trace gives it the input seeds (`InputSeeds`). The output tracks (`OutputTracks`) and the module's
+settings (`ModuleConfig`) are read when the file has them. A module label selects the events of one `MkFitProducer`. An
+event made with another geometry than the job's is refused unless the caller allows it. `Shell::EventFileRead()` prints
+a line per event.
+
 `RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile`, in trace builds, adds the trace's records to the same `Event`s;
 `Shell::TraceReadFile()` loads a file and runs `AnRun` over it, and `TraceCompare`, `TraceTruthCompare` and
 `TraceHitOrigin` compare a file with the standalone and report on the truth. `RdfTrace/README.md`, section "Trace

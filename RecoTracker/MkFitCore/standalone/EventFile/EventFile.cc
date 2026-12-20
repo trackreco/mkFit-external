@@ -48,7 +48,7 @@ namespace mkfit {
       return k && std::strcmp(k->GetClassName(), "ROOT::RNTuple") == 0;
     }
 
-    // A track from its row of Seeds, Tracks, SimTracks or InputSeeds.
+    // A track from its row of Seeds, Tracks, SimTracks, InputSeeds or OutputTracks.
     Track make_track(int label,
                      const TrackState &state,
                      float chi2,
@@ -70,13 +70,15 @@ namespace mkfit {
     }
 
     // Calls row(event index, entry) for every entry of the RNTuple name, the event found by the entry's key; entries
-    // whose key has no event are counted in n_orphans, or throw when orphans_throw.
+    // whose key has no event are counted in n_orphans, or throw when orphans_throw. With a module label, the entries
+    // of other modules are skipped.
     template <class F>
     void for_each_row(ROOT::RNTupleReader &reader,
                       const char *name,
                       const std::map<Key, int> &index,
                       bool orphans_throw,
                       long long &n_orphans,
+                      const std::string &module,
                       F &&row) {
       auto vRun = reader.GetView<std::uint32_t>("run");
       auto vLumi = reader.GetView<std::uint32_t>("lumi");
@@ -86,6 +88,8 @@ namespace mkfit {
       Key last;
       int idx = -2;
       for (auto i : reader.GetEntryRange()) {
+        if (!module.empty() && vModule(i) != module)
+          continue;
         Key k{vRun(i), vLumi(i), vEvent(i), vModule(i), vPass(i)};
         if (idx == -2 || k != last) {
           auto it = index.find(k);
@@ -102,13 +106,15 @@ namespace mkfit {
       }
     }
 
-    // Reads Seeds, Tracks, SimTracks or InputSeeds into the vector get(e) returns for the entry's event e.
+    // Reads Seeds, Tracks, SimTracks, InputSeeds or OutputTracks into the vector get(e) returns for the entry's
+    // event e; with a module label, that module's entries only.
     template <class G>
     void load_tracks(const std::string &fname,
                      const char *name,
                      const std::map<Key, int> &index,
                      bool orphans_throw,
                      long long &n_orphans,
+                     const std::string &module,
                      G &&get) {
       auto reader = ROOT::RNTupleReader::Open(name, fname);
       auto vIdx = reader->GetView<std::int32_t>("idx");
@@ -120,7 +126,7 @@ namespace mkfit {
       auto vNFound = reader->GetView<std::int32_t>("n_found");
       auto vLyr = reader->GetView<std::vector<std::int32_t>>("hit_lyr");
       auto vHit = reader->GetView<std::vector<std::int32_t>>("hit_idx");
-      for_each_row(*reader, name, index, orphans_throw, n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+      for_each_row(*reader, name, index, orphans_throw, n_orphans, module, [&](int e, ROOT::NTupleSize_t i) {
         TrackVec &v = get(e);
         if (vIdx(i) != (int)v.size())
           throw std::runtime_error(std::string("event_file_load: ") + name + " entry " + std::to_string(i) +
@@ -141,7 +147,7 @@ namespace mkfit {
   // The events
   //==============================================================================
 
-  std::vector<EventFileEvent> event_file_events(const std::string &fname) {
+  std::vector<EventFileEvent> event_file_events(const std::string &fname, const std::string &module) {
     bool has_events, has_input_seeds;
     {
       std::unique_ptr<TFile> f(TFile::Open(fname.c_str(), "READ"));
@@ -169,6 +175,8 @@ namespace mkfit {
         vCount.push_back(reader->GetView<std::int32_t>(kEventFileRecordCountNames[k]));
       auto vOut = reader->GetView<std::vector<std::int32_t>>("out_labels");
       for (auto i : reader->GetEntryRange()) {
+        if (!module.empty() && vModule(i) != module)
+          continue;
         EventFileEvent ev;
         ev.run = vRun(i);
         ev.lumi = vLumi(i);
@@ -198,6 +206,8 @@ namespace mkfit {
       auto vModule = reader->GetView<std::string>("module");
       auto vPass = reader->GetView<std::int32_t>("pass");
       for (auto i : reader->GetEntryRange()) {
+        if (!module.empty() && vModule(i) != module)
+          continue;
         EventFileEvent ev;
         ev.run = vRun(i);
         ev.lumi = vLumi(i);
@@ -212,7 +222,7 @@ namespace mkfit {
     if (has_input_seeds) {
       auto reader = ROOT::RNTupleReader::Open("InputSeeds", fname);
       long long n_orphans = 0;
-      for_each_row(*reader, "InputSeeds", index, false, n_orphans, [&](int e, ROOT::NTupleSize_t) {
+      for_each_row(*reader, "InputSeeds", index, false, n_orphans, module, [&](int e, ROOT::NTupleSize_t) {
         ++evs[e].n_seeds_in;
       });
     }
@@ -247,7 +257,9 @@ namespace mkfit {
   EventFileLoadInfo event_file_load(const std::string &fname,
                                     const std::vector<EventFileEvent> &events,
                                     std::vector<EventFileExtras> &extras,
-                                    const std::string &truth_source) {
+                                    const std::string &truth_source,
+                                    const std::string &module,
+                                    bool allow_other_geometry) {
     const auto t0 = std::chrono::steady_clock::now();
     EventFileLoadInfo info;
     extras.clear();
@@ -287,13 +299,13 @@ namespace mkfit {
 
     if (info.file_has_tracks) {
       long long none = 0;
-      load_tracks(fname, "Seeds", index, true, none, [&](int e) -> TrackVec & { return extras[e].seeds; });
-      load_tracks(fname, "Tracks", index, true, none, [&](int e) -> TrackVec & { return extras[e].tracks; });
+      load_tracks(fname, "Seeds", index, true, none, module, [&](int e) -> TrackVec & { return extras[e].seeds; });
+      load_tracks(fname, "Tracks", index, true, none, module, [&](int e) -> TrackVec & { return extras[e].tracks; });
       {
         auto reader = ROOT::RNTupleReader::Open("Tracks", fname);
         if (reader->GetDescriptor().FindFieldId("seed_idx") != ROOT::kInvalidDescriptorId) {
           auto vSeedIdx = reader->GetView<std::int32_t>("seed_idx");
-          for_each_row(*reader, "Tracks", index, true, none, [&](int e, ROOT::NTupleSize_t i) {
+          for_each_row(*reader, "Tracks", index, true, none, module, [&](int e, ROOT::NTupleSize_t i) {
             extras[e].track_seed_idx.push_back(vSeedIdx(i));
           });
         }
@@ -313,7 +325,7 @@ namespace mkfit {
 
     if (info.file_has_truth) {
       // The truth's passes are its own; an event takes the truth of the same pass.
-      load_tracks(fname, nSimTracks.c_str(), index, false, info.n_orphans, [&](int e) -> TrackVec & {
+      load_tracks(fname, nSimTracks.c_str(), index, false, info.n_orphans, module, [&](int e) -> TrackVec & {
         extras[e].has_truth = true;
         return extras[e].truth.simTracks;
       });
@@ -325,7 +337,7 @@ namespace mkfit {
         auto vNHits = reader->GetView<std::int32_t>("n_hits");
         auto vHit = reader->GetView<std::vector<std::int32_t>>("hit");
         auto vSim = reader->GetView<std::vector<std::int32_t>>("sim");
-        for_each_row(*reader, nTruthHits.c_str(), index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+        for_each_row(*reader, nTruthHits.c_str(), index, false, info.n_orphans, module, [&](int e, ROOT::NTupleSize_t i) {
           extras[e].has_truth = true;
           EventFileTruth::LayerHits &l = extras[e].truth.layers.emplace_back();
           l.layer = vLayer(i);
@@ -352,7 +364,7 @@ namespace mkfit {
           vIdx = std::make_unique<ROOT::RNTupleView<std::vector<std::int32_t>>>(
               reader->GetView<std::vector<std::int32_t>>("hit_idx"));
         }
-        for_each_row(*reader, nTruthSeeds.c_str(), index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+        for_each_row(*reader, nTruthSeeds.c_str(), index, false, info.n_orphans, module, [&](int e, ROOT::NTupleSize_t i) {
           EventFileTruth::SeedSim &t = extras[e].truth.seeds.emplace_back();
           t.seed = vSeed(i);
           t.sim = vSim(i);
@@ -382,7 +394,7 @@ namespace mkfit {
         auto vQ = reader->GetView<std::vector<std::int8_t>>("ts_q");
         auto vPar = reader->GetView<std::vector<std::array<float, 6>>>("ts_par");
         auto vLinked = reader->GetView<std::vector<std::int8_t>>("linked");
-        for_each_row(*reader, nSimHitStates.c_str(), index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+        for_each_row(*reader, nSimHitStates.c_str(), index, false, info.n_orphans, module, [&](int e, ROOT::NTupleSize_t i) {
           extras[e].truth.has_sim_hit_states = true;
           EventFileTruth::LayerSimHitStates &l = extras[e].truth.sim_hit_states.emplace_back();
           l.layer = vLayer(i);
@@ -434,7 +446,7 @@ namespace mkfit {
         std::unique_ptr<VU8> vRaw;
         if (has_raw)
           vRaw = std::make_unique<VU8>(reader->GetView<std::vector<std::uint8_t>>("charge_raw"));
-        for_each_row(*reader, "Hits", index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+        for_each_row(*reader, "Hits", index, false, info.n_orphans, module, [&](int e, ROOT::NTupleSize_t i) {
           extras[e].has_hits = true;
           EventFileInputs::LayerHits &l = extras[e].inputs.layers.emplace_back();
           l.layer = vLayer(i);
@@ -473,7 +485,7 @@ namespace mkfit {
         auto vDP = reader->GetView<std::vector<std::int32_t>>("dead_phi_bin");
         auto vMd5 = reader->GetView<std::string>("geom_md5");
         auto vVer = reader->GetView<std::string>("geom_version");
-        for_each_row(*reader, "Inputs", index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+        for_each_row(*reader, "Inputs", index, false, info.n_orphans, module, [&](int e, ROOT::NTupleSize_t i) {
           EventFileExtras &x = extras[e];
           x.has_inputs = true;
           EventFileInputs &in = x.inputs;
@@ -526,7 +538,7 @@ namespace mkfit {
         vPdgAll = std::make_unique<VI>(reader->GetView<std::vector<std::int32_t>>("sec_pdg_all"));
         vProcAll = std::make_unique<VI>(reader->GetView<std::vector<std::int32_t>>("sec_proc_all"));
       }
-      for_each_row(*reader, "TruthHitOrigin", index, false, info.n_orphans, [&](int e, ROOT::NTupleSize_t i) {
+      for_each_row(*reader, "TruthHitOrigin", index, false, info.n_orphans, module, [&](int e, ROOT::NTupleSize_t i) {
         extras[e].has_hit_origin = true;
         extras[e].hit_origin.has_pileup_fields = puf;
         EventFileHitOrigin::LayerHits &l = extras[e].hit_origin.layers.emplace_back();
@@ -576,12 +588,72 @@ namespace mkfit {
     // The seeds given to mkFit, written with the inputs (their passes).
     info.file_has_input_seeds = file_has_rntuple(*f, "InputSeeds");
     if (info.file_has_input_seeds) {
-      load_tracks(fname, "InputSeeds", index, false, info.n_orphans, [&](int e) -> TrackVec & {
+      load_tracks(fname, "InputSeeds", index, false, info.n_orphans, module, [&](int e) -> TrackVec & {
         extras[e].has_input_seeds = true;
         return extras[e].input_seeds;
       });
       for (const EventFileExtras &x : extras)
         info.n_with_input_seeds += x.has_input_seeds;
+    }
+
+    // The MkFitProducer's output tracks, written with the inputs (their passes).
+    info.file_has_output_tracks = file_has_rntuple(*f, "OutputTracks");
+    if (info.file_has_output_tracks) {
+      load_tracks(fname, "OutputTracks", index, false, info.n_orphans, module, [&](int e) -> TrackVec & {
+        extras[e].has_output_tracks = true;
+        return extras[e].output_tracks;
+      });
+      for (const EventFileExtras &x : extras)
+        info.n_with_output_tracks += x.has_output_tracks;
+    }
+
+    // The producers' settings: one entry per module label, given to every event of the module; the first entry of
+    // a label holds.
+    info.file_has_module_config = file_has_rntuple(*f, "ModuleConfig");
+    if (info.file_has_module_config) {
+      std::map<std::string, EventFileModuleConfig> configs;
+      auto reader = ROOT::RNTupleReader::Open("ModuleConfig", fname);
+      auto vModule = reader->GetView<std::string>("module");
+      auto vPath = reader->GetView<std::string>("json_path");
+      auto vMd5 = reader->GetView<std::string>("json_md5");
+      auto vRoutine = reader->GetView<std::string>("building_routine");
+      auto vSeedCleaning = reader->GetView<std::int32_t>("seed_cleaning");
+      auto vRemoveDup = reader->GetView<std::int32_t>("remove_duplicates");
+      auto vBkFit = reader->GetView<std::int32_t>("backward_fit_in_cmssw");
+      for (auto i : reader->GetEntryRange()) {
+        const std::string &m = vModule(i);
+        if ((!module.empty() && m != module) || configs.count(m))
+          continue;
+        EventFileModuleConfig &c = configs[m];
+        c.module = m;
+        c.json_path = vPath(i);
+        c.json_md5 = vMd5(i);
+        c.building_routine = vRoutine(i);
+        c.seed_cleaning = vSeedCleaning(i);
+        c.remove_duplicates = vRemoveDup(i);
+        c.backward_fit_in_cmssw = vBkFit(i);
+      }
+      for (int e = 0; e < (int)events.size(); ++e) {
+        auto it = configs.find(events[e].module);
+        if (it == configs.end())
+          continue;
+        extras[e].has_module_config = true;
+        extras[e].module_config = it->second;
+        ++info.n_with_module_config;
+      }
+    }
+
+    // The geometry the writing job had, against the job's.
+    if (!allow_other_geometry) {
+      const EventFileGeometry here = event_file_geometry_of_config();
+      for (int e = 0; e < (int)events.size(); ++e) {
+        const EventFileInputs &in = extras[e].inputs;
+        if (extras[e].has_inputs && in.geom_md5 != here.md5)
+          throw std::runtime_error("event_file_load: " + events[e].key_string() + " of " + fname +
+                                   " was made with the geometry of md5 " + in.geom_md5 + " (stamp '" +
+                                   in.geom_version + "'), this job has md5 " + here.md5 + " (stamp '" + here.version +
+                                   "'); allow_other_geometry loads it anyway");
+      }
     }
 
     info.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -809,7 +881,7 @@ namespace mkfit {
     for (const auto &l : x.inputs.layers)
       if (l.layer >= 0 && l.layer < n_layers)
         size[l.layer] = std::max(size[l.layer], l.n_hits);
-    for (const TrackVec *tv : {&x.seeds, &x.tracks, &x.input_seeds, &x.truth.simTracks})
+    for (const TrackVec *tv : {&x.seeds, &x.tracks, &x.input_seeds, &x.output_tracks, &x.truth.simTracks})
       for (const Track &t : *tv)
         for (int h = 0; h < t.nTotalHits(); ++h)
           need(t.getHitLyr(h), t.getHitIdx(h));

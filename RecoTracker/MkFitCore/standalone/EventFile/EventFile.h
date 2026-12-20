@@ -23,6 +23,13 @@
 //   TrackerInfo::write_bin_file()) and, in files since 2026-12-17, InputSeeds
 //   (one entry per seed given to mkFit, before its seed cleaning, with the
 //   fields of Seeds below; idx is the seed's index in the input seed collection).
+//   In files written by CmsJuice since 2026-12-20 also: OutputTracks
+//   (one entry per output track of the MkFitProducer, after its duplicate
+//   cleaner, with the fields of Seeds; idx is the track's index in the
+//   producer's output; unlike Tracks it needs no trace build) and ModuleConfig
+//   (one entry per MkFitProducer label, keyed by the module's first inputs:
+//   json_path, json_md5, building_routine, seed_cleaning, remove_duplicates,
+//   backward_fit_in_cmssw).
 // - the truth, when the writing job had it (cmsRun: the module MkFitJuiceTruthTP),
 //   with passes of its own: TruthHits (one entry per layer: layer, n_hits, hit,
 //   sim: the hits that have a sim track and that track), SimTracks (the fields
@@ -53,11 +60,13 @@
 //   RNTuple per record type, are read by RdfTrace/TraceFile.h, in a trace build.
 //
 // event_file_events() lists a file's events: the entries of Events when the file
-// has it, else one per entry of Inputs. event_file_load() reads everything above
-// but the records into one EventFileExtras per event, and event_file_set_event()
-// gives them to an Event. A file without some of the tables (written before they
-// existed, or by a job without their module) still loads; its events have none
-// of them.
+// has it, else one per entry of Inputs; of all modules, or of one. event_file_load()
+// reads everything above but Events, the records and Geometry (event_file_geometries()
+// reads that) into one EventFileExtras per event, and refuses an event made with
+// another geometry than the job's unless told to allow it; event_file_set_event()
+// gives the extras to an Event. A file without some of the tables (written before
+// they existed, or by a job without their module) still loads; its events have
+// none of them.
 //
 // In a trace build, RdfTrace/TraceFile.h's trace_file_load() loads the records of
 // a file with a trace into the same Event objects, before event_file_set_event(), which
@@ -201,6 +210,15 @@ namespace mkfit {
     bool has_pileup_fields = false;  // the file has the pileup's fields (else they were filled as above)
   };
 
+  // The ModuleConfig entry of a module: the MkFitProducer's settings at its first inputs.
+  struct EventFileModuleConfig {
+    std::string module;
+    std::string json_path;         // the iteration JSON as configured (an edm::FileInPath)
+    std::string json_md5;          // the md5 of its bytes
+    std::string building_routine;  // "?" when the producer's parameter set does not have it
+    int seed_cleaning = -1, remove_duplicates = -1, backward_fit_in_cmssw = -1;  // 1 true, 0 false, -1 not set
+  };
+
   // One entry of the Geometry RNTuple.
   struct EventFileGeometry {
     std::string md5, version;
@@ -216,6 +234,8 @@ namespace mkfit {
     bool has_hits = false;    // Hits entries with this key
     bool has_inputs = false;  // an Inputs entry with this key
     bool has_input_seeds = false;  // InputSeeds entries with this key (none for an event given no seeds)
+    bool has_output_tracks = false;  // OutputTracks entries with this key (none for an event without tracks)
+    bool has_module_config = false;  // a ModuleConfig entry for this event's module
     bool has_hit_origin = false;   // TruthHitOrigin entries with this key
     TrackVec seeds;           // after cleaning: TrCandMeta::seed indexes them
     TrackVec tracks;          // mkFit's output
@@ -223,6 +243,8 @@ namespace mkfit {
     // writes); empty when the file does not have it.
     std::vector<int> track_seed_idx;
     TrackVec input_seeds;     // the seeds given to mkFit, before its cleaning (InputSeeds), in input order
+    TrackVec output_tracks;   // the MkFitProducer's output (OutputTracks), after its duplicate cleaner if it runs one
+    EventFileModuleConfig module_config;  // the ModuleConfig entry of the event's module
     EventFileTruth truth;
     EventFileInputs inputs;
     EventFileHitOrigin hit_origin;
@@ -231,20 +253,26 @@ namespace mkfit {
   // The events of the file, in file order: the entries of Events when the file
   // has that RNTuple (has_trace true), else one per entry of Inputs, with
   // n_seeds_in the number of the event's InputSeeds entries (0 when the file has
-  // no InputSeeds) and the other counts 0. Throws std::runtime_error if the file
-  // cannot be opened or has neither Events nor Inputs.
-  std::vector<EventFileEvent> event_file_events(const std::string &fname);
+  // no InputSeeds) and the other counts 0. With a module label, only that
+  // module's events; empty: all. Throws std::runtime_error if the file cannot be
+  // opened, has neither Events nor Inputs, or, without Events, has a key twice in
+  // Inputs.
+  std::vector<EventFileEvent> event_file_events(const std::string &fname, const std::string &module = "");
 
   struct EventFileLoadInfo {
     bool file_has_tracks = false;  // the file has the Seeds and Tracks RNTuples
     bool file_has_truth = false;   // the file has the three truth RNTuples of the source read
     std::string truth_source;      // the source read; empty when the file has no truth
     bool file_has_inputs = false;  // the file has the Hits and Inputs RNTuples
-    bool file_has_input_seeds = false;  // the file has the InputSeeds RNTuple
-    bool file_has_hit_origin = false;   // the file has the TruthHitOrigin RNTuple
+    bool file_has_input_seeds = false;    // the file has the InputSeeds RNTuple
+    bool file_has_output_tracks = false;  // the file has the OutputTracks RNTuple
+    bool file_has_module_config = false;  // the file has the ModuleConfig RNTuple
+    bool file_has_hit_origin = false;     // the file has the TruthHitOrigin RNTuple
     int n_with_seeds = 0, n_with_tracks = 0, n_with_truth = 0, n_with_hits = 0, n_with_inputs = 0,
-        n_with_input_seeds = 0, n_with_hit_origin = 0;  // events
-    long long n_orphans = 0;  // truth and input entries whose key has no event in events
+        n_with_input_seeds = 0, n_with_output_tracks = 0, n_with_module_config = 0, n_with_hit_origin = 0;  // events
+    // Entries of the truth, of the inputs (Hits, Inputs, InputSeeds, OutputTracks) and of TruthHitOrigin whose key has
+    // no event in events (of the module chosen).
+    long long n_orphans = 0;
     double seconds = 0;
   };
 
@@ -256,18 +284,24 @@ namespace mkfit {
   // Reads Seeds, Tracks, the truth of truth_source (TruthHits, SimTracks,
   // TruthSeeds for "tp"; TruthHits_<source>, SimTracks_<source>,
   // TruthSeeds_<source> and SimHitStates_<source> for another), Hits, Inputs,
-  // TruthHitOrigin and InputSeeds, as far as the file has them, into extras[i] for
-  // events[i] (resized to events); events must be what event_file_events()
-  // returned for the same file. The truth and the inputs are matched to the
-  // events by their key, their passes counted apart from the events'. Throws
+  // TruthHitOrigin, InputSeeds, OutputTracks and ModuleConfig, as far as the file
+  // has them, into extras[i] for events[i] (resized to events); events must be
+  // what event_file_events() returned for the same file and module, and module
+  // the label it was given: the entries of other modules are skipped. The truth
+  // and the inputs are matched to the events by their key, their passes counted
+  // apart from the events'; ModuleConfig by the module label. Throws
   // std::runtime_error when a seed or track entry has no event, when an event's
-  // numbers of seeds or tracks differ from Events, or when the file does not
-  // have the truth source asked for (a file with no truth at all loads without
-  // truth when "tp" is asked for, as before sources existed).
+  // numbers of seeds or tracks differ from Events, when the file does not have
+  // the truth source asked for (a file with no truth at all loads without truth
+  // when "tp" is asked for), or, unless
+  // allow_other_geometry, when an event's Inputs name another geometry than the
+  // job's (geom_md5 against the md5 of event_file_geometry_of_config()).
   EventFileLoadInfo event_file_load(const std::string &fname,
                                     const std::vector<EventFileEvent> &events,
                                     std::vector<EventFileExtras> &extras,
-                                    const std::string &truth_source = "tp");
+                                    const std::string &truth_source = "tp",
+                                    const std::string &module = "",
+                                    bool allow_other_geometry = false);
 
   // Gives a loaded Event what the file has for it.
   //
@@ -283,8 +317,8 @@ namespace mkfit {
   // get one Hit per index of the layer: with hits, the hits of Hits (position,
   // covariance, packed data) and empty Hits for the indices between them;
   // without, empty Hits. A layer's index space is what the truth and the hits
-  // say, enlarged to every hit index a track (seeds, tracks, input seeds, sim
-  // tracks) holds. With truth a hit's mcHitID points at an entry of
+  // say, enlarged to every hit index a track (seeds, tracks, input seeds, output
+  // tracks, sim tracks) holds. With truth a hit's mcHitID points at an entry of
   // simHitsInfo_ with the hit's sim track (the others at one shared entry with
   // mcTrackID -1), simTracks_ get the sim tracks, their hit lists filtered by
   // filterOutMislabeledHitsInSimTracks(), and the iteration record's seeds,

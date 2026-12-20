@@ -353,16 +353,20 @@ namespace mkfit {
     //
     // EventFileRead() lists the events of the event file fname
     // (event_file_events(): the entries of Events when the file has a trace, else
-    // those of Inputs), loads each in turn into an Event with the truth source
-    // truth_source (event_file_load(), event_file_set_event(); a trace's records
-    // are not read), and prints one EVENTFILE line per event: its key, whether it
-    // has a trace, the hits of Hits in pixel and outer layers (and the index
-    // spaces), the beam spot, the input seeds (InputSeeds) against n_seeds_in,
+    // those of Inputs; with module, that module's only), loads each in turn into
+    // an Event with the truth source truth_source (event_file_load(),
+    // event_file_set_event(); a trace's records are not read), and prints one
+    // EVENTFILE line per event: its key, whether it has a trace, the hits of Hits
+    // in pixel and outer layers (and the index spaces), the beam spot, the input
+    // seeds (InputSeeds) against n_seeds_in, the output tracks (OutputTracks),
     // the seeds the Event got, the sim tracks, and event_file_hits_digest() as
-    // the "TRACEFILE hits" lines of TraceReadFile() print it; with a hash of
-    // each of the three track vectors (label, state, chi2, score, hits). Before
-    // that, one line per geometry of the file, against this run's.
-    void EventFileRead(const char *fname, const char *truth_source = "tp");
+    // the "TRACEFILE hits" lines of TraceReadFile() print it; with a hash of each
+    // of the four track vectors (label, state, chi2, score, hits). Before that,
+    // one line per geometry of the file, against this run's, and one
+    // EVENTFILE-CONFIG line per module (ModuleConfig). A file made with another
+    // geometry than this run's throws, unless allow_other_geometry.
+    void EventFileRead(const char *fname, const char *truth_source = "tp", const char *module = "",
+                       bool allow_other_geometry = false);
 
     // Current default processing. N_events <= 0 means "use the configured
     // event range", see SetEventRangeFirstLast() / SetEventRangeBegCnt().
