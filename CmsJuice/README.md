@@ -72,7 +72,7 @@ https://github.com/osschar/mkFit-external, not yet on `v2p2-bench-trace`.
 | module | writes |
 |---|---|
 | `MkFitJuiceWriter` (service) | one ROOT file of RNTuples per job, from the tables the modules below give it; in a trace build also the trace of every `MkFitProducer` |
-| `MkFitJuiceInputs` | the hits, the beam spot, the dead bins, the geometry, and the seeds as `MkFitProducer` receives them (`InputSeeds`) |
+| `MkFitJuiceInputs` | the hits, the beam spot, the dead bins, the geometry, the seeds as `MkFitProducer` receives them (`InputSeeds`), the producer's output tracks (`OutputTracks`) and its settings (`ModuleConfig`) |
 | `MkFitJuiceTruthTP` | truth source "tp": TrackingParticles and their cluster association |
 | `MkFitJuiceTruthNtuple` | truth source "ntuple": what the tracking ntuple and `writeMemoryFile` give, made in memory |
 | `MkFitJuiceTruthSim` | truth sources "sim" and "simanc": from SimTracks, PSimHits and the digi-sim links |

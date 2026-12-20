@@ -24,6 +24,14 @@
 //   (LayerOfHits::isBinDead()), not the regions MkFitEventOfHitsProducer gave it, so the bins are written.
 // - InputSeeds: when the module is given seeds (the configs take the producer's seeds parameter), the seeds of that
 //   MkFitSeedWrapper as the producer receives them, before mkFit's seed cleaning: label, state, hits.
+// - OutputTracks (outputTracks True): the producer's output tracks, MkFitOutputWrapper::tracks(), after its duplicate
+//   cleaner: label, state, hits, as InputSeeds. They need no trace build.
+// - ModuleConfig (settings True), with the producer's first event in the job: the settings that decide its tracks, from
+//   the parameter sets the job runs with: buildingRoutine, seedCleaning, removeDuplicates and backwardFitInCMSSW of the
+//   producer (through its output's provenance), and the iteration JSON of the MkFitIterationConfigESProducer whose
+//   ComponentName the producer's 'config' names (from the process's parameter set): its edm::FileInPath as configured
+//   and the md5 of its bytes at that event. A flag the producer's parameter set lacks is -1, a string "?"; no such
+//   ESProducer leaves the JSON empty.
 // - The geometry: the md5 of the file TrackerInfo::write_bin_file(geometryVersion) writes for the job's TrackerInfo,
 //   computed again when TrackerRecoGeometryRecord changes; the file itself once per md5 (JuiceWriter's
 //   Geometry). With geometryVersion as the dumper (RecoTracker/MkFit/test/DumpMkFitGeometry) was given, the md5 is the
@@ -40,6 +48,10 @@
 //     bs_label=<bs_label> bsp_label=<bsp_label> bs_parent=<1|0|-1> bsp=<x0>,<y0>,<z0>,<sigmaZ>,<width x>,<width y>,
 //     <dxdz>,<dydz> bsp_type=<type> pix_hits=<pixel hits> pix_charge_known=<charge_raw not 255>
 //     pix_charge_max=<charge_raw 254> pix_charge_zero=<charge_raw 0>
+// and, with outputTracks or settings, one more:
+//   MKFITINPUTSOUT <run>:<lumi>:<event> <module> output_tracks=<tracks written> settings=<0|1, settings given>
+//     building_routine=<r> seed_cleaning=<1|0|-1> remove_duplicates=<1|0|-1> backward_fit_in_cmssw=<1|0|-1>
+//     json=<path> json_md5=<md5>
 
 #include "FWCore/Framework/interface/Event.h"
 #include "FWCore/Framework/interface/EventSetup.h"
@@ -48,6 +60,9 @@
 #include "FWCore/ParameterSet/interface/ConfigurationDescriptions.h"
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 #include "FWCore/ParameterSet/interface/ParameterSetDescription.h"
+#include "FWCore/ParameterSet/interface/FileInPath.h"
+#include "FWCore/ParameterSet/interface/Registry.h"
+#include "FWCore/Utilities/interface/ESInputTag.h"
 #include "FWCore/ServiceRegistry/interface/Service.h"
 #include "FWCore/Utilities/interface/Digest.h"
 #include "FWCore/Utilities/interface/Exception.h"
@@ -85,6 +100,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -107,8 +123,17 @@ namespace juice {
     };
     std::shared_ptr<const Geom> geometry(const edm::EventSetup& iSetup) const;
 
+    // The producer's settings (ModuleConfig), read once.
+    struct Settings {
+      std::string json_path, json_md5, building_routine = "?";
+      std::int32_t seed_cleaning = -1, remove_duplicates = -1, backward_fit_in_cmssw = -1;
+    };
+    Settings readSettings(const edm::Provenance& outputProvenance, const edm::ProcessHistory& history) const;
+
     const std::string module_;
     const std::string geometryVersion_;
+    const bool outputTracks_;
+    const bool settings_;
     const edm::EDGetTokenT<MkFitOutputWrapper> mkFitOutputToken_;
     const edm::EDGetTokenT<MkFitHitWrapper> pixelHitsToken_;
     const edm::EDGetTokenT<MkFitHitWrapper> stripHitsToken_;
@@ -123,6 +148,9 @@ namespace juice {
     edm::EDGetTokenT<MkFitSeedWrapper> seedsToken_;
     const edm::ESGetToken<MkFitGeometry, TrackerRecoGeometryRecord> mkFitGeomToken_;
 
+    mutable std::once_flag settingsOnce_;
+    mutable Settings settingsValue_;
+
     mutable std::mutex geomMutex_;
     mutable unsigned long long geomCacheId_ = 0;
     mutable std::shared_ptr<const Geom> geom_;
@@ -131,6 +159,8 @@ namespace juice {
   MkFitJuiceInputs::MkFitJuiceInputs(const edm::ParameterSet& iConfig)
       : module_(iConfig.getParameter<std::string>("mkFitProducer")),
         geometryVersion_(iConfig.getParameter<std::string>("geometryVersion")),
+        outputTracks_(iConfig.getParameter<bool>("outputTracks")),
+        settings_(iConfig.getParameter<bool>("settings")),
         mkFitOutputToken_(consumes(edm::InputTag(module_))),
         pixelHitsToken_(consumes(iConfig.getParameter<edm::InputTag>("pixelHits"))),
         stripHitsToken_(consumes(iConfig.getParameter<edm::InputTag>("stripHits"))),
@@ -168,6 +198,9 @@ namespace juice {
     desc.add<std::string>("geometryVersion", "")
         ->setComment(
             "the stamp written into the geometry file whose md5 is taken; as DumpMkFitGeometry's geometryVersion");
+    desc.add<bool>("outputTracks", true)->setComment("write the producer's output tracks as OutputTracks");
+    desc.add<bool>("settings", true)
+        ->setComment("write the producer's settings and its iteration JSON's md5 as ModuleConfig, once per job");
     descriptions.add("mkFitJuiceInputs", desc);
   }
 
@@ -209,8 +242,9 @@ namespace juice {
     if (!writer.isAvailable())
       throw cms::Exception("Configuration") << "MkFitJuiceInputs needs the MkFitJuiceWriter service";
 
-    // Only to run after the producer.
-    iEvent.get(mkFitOutputToken_);
+    // The producer's output: its tracks, and through its provenance the producer's settings. Also orders this module
+    // after the producer.
+    const edm::Handle<MkFitOutputWrapper> outputHandle = iEvent.getHandle(mkFitOutputToken_);
 
     const auto& trackerInfo = iSetup.getData(mkFitGeomToken_).trackerInfo();
     const edm::Handle<MkFitEventOfHits> eohHandle = iEvent.getHandle(eventOfHitsToken_);
@@ -364,6 +398,19 @@ namespace juice {
     T.geom_bin = &geom->bin;
     if (!seedsTag_.label().empty())
       T.input_seeds = &iEvent.get(seedsToken_).seeds();
+    if (outputTracks_)
+      T.output_tracks = &outputHandle->tracks();
+    if (settings_) {
+      std::call_once(settingsOnce_,
+                     [&] { settingsValue_ = readSettings(*outputHandle.provenance(), iEvent.processHistory()); });
+      T.write_config = true;
+      T.json_path = settingsValue_.json_path;
+      T.json_md5 = settingsValue_.json_md5;
+      T.building_routine = settingsValue_.building_routine;
+      T.seed_cleaning = settingsValue_.seed_cleaning;
+      T.remove_duplicates = settingsValue_.remove_duplicates;
+      T.backward_fit_in_cmssw = settingsValue_.backward_fit_in_cmssw;
+    }
 
     bool geomWritten = false;
     const int pass = writer->writeInputs(T, &geomWritten);
@@ -431,6 +478,57 @@ namespace juice {
                   nPixChargeMax,
                   nPixChargeZero);
     std::cout << buf << "\n" << buf2 << std::endl;
+    if (outputTracks_ || settings_) {
+      std::ostringstream os;
+      os << "MKFITINPUTSOUT " << T.run << ":" << T.lumi << ":" << T.event << " " << module_
+         << " output_tracks=" << (T.output_tracks ? T.output_tracks->size() : std::size_t(0))
+         << " settings=" << (settings_ ? 1 : 0) << " building_routine=" << T.building_routine
+         << " seed_cleaning=" << T.seed_cleaning << " remove_duplicates=" << T.remove_duplicates
+         << " backward_fit_in_cmssw=" << T.backward_fit_in_cmssw << " json=" << T.json_path
+         << " json_md5=" << T.json_md5 << "\n";
+      std::cout << os.str() << std::flush;
+    }
+  }
+
+  MkFitJuiceInputs::Settings MkFitJuiceInputs::readSettings(const edm::Provenance& outputProvenance,
+                                                            const edm::ProcessHistory& history) const {
+    Settings s;
+    const edm::ParameterSet* ps = edm::getProducerParameterSet(outputProvenance, history);
+    if (ps == nullptr)
+      throw cms::Exception("LogicError") << "MkFitJuiceInputs: no parameter set for the producer '" << module_ << "'";
+    if (ps->existsAs<std::string>("buildingRoutine"))
+      s.building_routine = ps->getParameter<std::string>("buildingRoutine");
+    auto flag = [ps](const char* name) -> std::int32_t {
+      return ps->existsAs<bool>(name) ? (ps->getParameter<bool>(name) ? 1 : 0) : -1;
+    };
+    s.seed_cleaning = flag("seedCleaning");
+    s.remove_duplicates = flag("removeDuplicates");
+    s.backward_fit_in_cmssw = flag("backwardFitInCMSSW");
+
+    // The iteration JSON: the MkFitIterationConfigESProducer whose ComponentName the producer's config names, from
+    // this process's parameter set.
+    if (!ps->existsAs<edm::ESInputTag>("config"))
+      return s;
+    const std::string label = ps->getParameter<edm::ESInputTag>("config").data();
+    const edm::ParameterSet* proc =
+        edm::pset::Registry::instance()->getMapped(moduleDescription().processConfiguration().parameterSetID());
+    if (proc == nullptr || !proc->existsAs<std::vector<std::string>>("@all_esmodules"))
+      return s;
+    for (const auto& es : proc->getParameter<std::vector<std::string>>("@all_esmodules")) {
+      const edm::ParameterSet& esps = proc->getParameterSet(es);
+      if (esps.getParameter<std::string>("@module_type") != "MkFitIterationConfigESProducer" ||
+          !esps.existsAs<std::string>("ComponentName") || esps.getParameter<std::string>("ComponentName") != label)
+        continue;
+      const edm::FileInPath fip = esps.getParameter<edm::FileInPath>("config");
+      s.json_path = fip.relativePath();
+      std::ifstream in(fip.fullPath(), std::ios::binary);
+      const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      cms::Digest dg;
+      dg.append(bytes.data(), bytes.size());
+      s.json_md5 = dg.digest().toString();
+      break;
+    }
+    return s;
   }
 
 }  // namespace juice

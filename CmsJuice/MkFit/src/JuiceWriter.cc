@@ -93,8 +93,10 @@ namespace juice {
       std::vector<std::int32_t> outLabels;
       // The cleaned seeds and the output tracks, copied in write().
       std::vector<TrackRow> seeds, tracks;
-      // The seeds given to mkFit, in writeInputs() only.
-      std::vector<TrackRow> inputSeeds;
+      // The seeds given to mkFit and the producer's output tracks, in writeInputs() only.
+      std::vector<TrackRow> inputSeeds, outputTracks;
+      // writeInputs(): the ModuleConfig RNTuple gets the tables' settings.
+      bool writeConfig = false;
       // The truth, in writeTruth() only: the tables, and their sim tracks as rows.
       const JuiceTruthTables* truth = nullptr;
       std::vector<TrackRow> simTracks;
@@ -602,6 +604,36 @@ namespace juice {
       }
     };
 
+    // ModuleConfig: one entry per MkFitProducer label, with its first inputs.
+    class ModuleConfigTuple : public Tuple {
+    public:
+      ModuleConfigTuple(TDirectory& dir, const JuiceWriter::Options& o) {
+        auto model = ROOT::RNTupleModel::Create();
+        makeKeyFields(*model);
+        model->MakeField<std::string>("json_path", "the iteration JSON as configured (an edm::FileInPath)");
+        model->MakeField<std::string>("json_md5", "md5 of the JSON's bytes at the module's first inputs");
+        model->MakeField<std::string>("building_routine", "the producer's buildingRoutine; ? when not set");
+        model->MakeField<std::int32_t>("seed_cleaning", "the producer's seedCleaning: 1, 0, -1 not set");
+        model->MakeField<std::int32_t>("remove_duplicates", "the producer's removeDuplicates: 1, 0, -1 not set");
+        model->MakeField<std::int32_t>("backward_fit_in_cmssw", "the producer's backwardFitInCMSSW: 1, 0, -1 not set");
+        open(std::move(model), "ModuleConfig", dir, o);
+      }
+
+    private:
+      void fillRows(const Batch& b, std::mutex& fileMutex) override {
+        if (!b.writeConfig)
+          return;
+        bindKey(*m_entry, b);
+        m_entry->BindRawPtr("json_path", &b.inputs->json_path);
+        m_entry->BindRawPtr("json_md5", &b.inputs->json_md5);
+        m_entry->BindRawPtr("building_routine", &b.inputs->building_routine);
+        m_entry->BindRawPtr("seed_cleaning", &b.inputs->seed_cleaning);
+        m_entry->BindRawPtr("remove_duplicates", &b.inputs->remove_duplicates);
+        m_entry->BindRawPtr("backward_fit_in_cmssw", &b.inputs->backward_fit_in_cmssw);
+        fillOne(fileMutex);
+      }
+    };
+
     // TruthHitOrigin: one entry per layer of the batch's hit-origin table.
     class HitOriginTuple : public Tuple {
     public:
@@ -689,7 +721,8 @@ namespace juice {
     std::vector<std::unique_ptr<Tuple>> inputTuples;
     std::mutex inputMutex;
     std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string>, int> inputPasses;
-    std::set<std::string> geomMd5s;  // the geometries in Geometry
+    std::set<std::string> geomMd5s;       // the geometries in Geometry
+    std::set<std::string> configModules;  // the module labels in ModuleConfig
     // The hit-origin RNTuple, filled by writeHitOrigin() in its caller, one call at a time (originMutex).
     std::unique_ptr<Tuple> originTuple;
     std::mutex originMutex;
@@ -845,6 +878,10 @@ namespace juice {
     auto origin = std::make_unique<HitOriginTuple>(dir, I.opt);
     auto inputSeeds = std::make_unique<TrackTuple>(
         "InputSeeds", "the seed's index in the input seed collection", &Batch::inputSeeds, dir, I.opt);
+    // Added after the older ones, so that those keep their place in the file.
+    auto outputTracks = std::make_unique<TrackTuple>(
+        "OutputTracks", "the track's index in the MkFitProducer's output", &Batch::outputTracks, dir, I.opt);
+    auto moduleConfig = std::make_unique<ModuleConfigTuple>(dir, I.opt);
     for (Tuple* t : {static_cast<Tuple*>(truthHits.get()),
                      static_cast<Tuple*>(simTracks.get()),
                      static_cast<Tuple*>(truthSeeds.get()),
@@ -852,7 +889,9 @@ namespace juice {
                      static_cast<Tuple*>(inputs.get()),
                      static_cast<Tuple*>(geometry.get()),
                      static_cast<Tuple*>(origin.get()),
-                     static_cast<Tuple*>(inputSeeds.get())})
+                     static_cast<Tuple*>(inputSeeds.get()),
+                     static_cast<Tuple*>(outputTracks.get()),
+                     static_cast<Tuple*>(moduleConfig.get())})
       I.fileOrder.push_back(t);
     I.truthTuples.push_back(std::move(truthHits));
     I.truthTuples.push_back(std::move(simTracks));
@@ -861,6 +900,8 @@ namespace juice {
     I.inputTuples.push_back(std::move(inputs));
     I.inputTuples.push_back(std::move(geometry));
     I.inputTuples.push_back(std::move(inputSeeds));
+    I.inputTuples.push_back(std::move(outputTracks));
+    I.inputTuples.push_back(std::move(moduleConfig));
     I.originTuple = std::move(origin);
 
     if (I.opt.threads > 0 && !I.tuples.empty()) {
@@ -1060,11 +1101,15 @@ namespace juice {
     b.event = inputs.event;
     b.inputs = &inputs;
     setRows(b.inputSeeds, inputs.input_seeds);
+    setRows(b.outputTracks, inputs.output_tracks);
     b.writeGeom = inputs.geom_bin != nullptr && !inputs.geom_md5.empty() && !I.geomMd5s.count(inputs.geom_md5);
+    b.writeConfig = inputs.write_config && !I.configModules.count(inputs.module);
     for (auto& t : I.inputTuples)
       t->fill(b, I.fileMutex);
     if (b.writeGeom)
       I.geomMd5s.insert(inputs.geom_md5);
+    if (b.writeConfig)
+      I.configModules.insert(inputs.module);
     if (geomWritten)
       *geomWritten = b.writeGeom;
     return b.pass;

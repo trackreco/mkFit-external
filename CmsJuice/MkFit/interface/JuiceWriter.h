@@ -106,6 +106,16 @@
 //   "InputSeeds", one entry per seed given to mkFit, before its seed cleaning,
 //   when the inputs carry them (JuiceInputTables::input_seeds), with the fields
 //   of Seeds; idx is the seed's index in the input seed collection.
+//   "OutputTracks", one entry per output track of the MkFitProducer, after its
+//   duplicate cleaner, when the inputs carry them (output_tracks), with the
+//   fields of Seeds; idx is the track's index in the producer's output. Unlike
+//   Tracks it needs no trace build.
+//   "ModuleConfig", one entry per MkFitProducer label, with its first inputs
+//   (write_config): json_path (the iteration JSON as configured, the
+//   MkFitIterationConfigESProducer's config), json_md5 (of its bytes then),
+//   building_routine, and seed_cleaning, remove_duplicates and
+//   backward_fit_in_cmssw (1 true, 0 false, -1 not in the producer's
+//   parameter set).
 //
 // - the origin of each hit's charge, written by writeHitOrigin() when a module
 //   gives it (JuiceHitOriginTables below; cmsRun: MkFitJuiceHitOrigin), keyed
@@ -277,6 +287,16 @@ namespace juice {
     // The seeds given to mkFit, before its seed cleaning (MkFitSeedWrapper::seeds()); written into InputSeeds. May
     // be null.
     const std::vector<mkfit::Track>* input_seeds = nullptr;
+    // The producer's output tracks, after its duplicate cleaner (MkFitOutputWrapper::tracks()); written into
+    // OutputTracks. May be null.
+    const std::vector<mkfit::Track>* output_tracks = nullptr;
+
+    // The producer's settings, written into ModuleConfig with the first inputs of each module label; write_config
+    // false: none. The iteration JSON as configured (its edm::FileInPath, relative) and the md5 of its bytes; the
+    // flags 1 true, 0 false, -1 not in the producer's parameter set; "?" a string not there.
+    bool write_config = false;
+    std::string json_path, json_md5, building_routine;
+    std::int32_t seed_cleaning = -1, remove_duplicates = -1, backward_fit_in_cmssw = -1;
   };
 
   // The origin of each hit's charge in one traced event, for JuiceWriter::writeHitOrigin(); the RNTuple
