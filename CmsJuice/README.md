@@ -60,12 +60,14 @@ writes it.
 
 ## Reading it in the standalone
 
-`RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile` reads the file into the standalone's `Event`s, one per traced
-event, each with one iteration record (the cleaned seeds, the output tracks as its final tracks), the hits, the beam
-spot and the truth of a chosen source; `Shell::TraceReadFile()` loads a file and runs `AnRun` over it, and
-`TraceCompare`, `TraceTruthCompare` and `TraceHitOrigin` compare a file with the standalone and report on the truth.
-`RdfTrace/README.md`, section "Trace files", has the details. These tools are on the branch `fwff-bench` of
-https://github.com/osschar/mkFit-external, not yet on `v2p2-bench-trace`.
+`RecoTracker/MkFitCore/standalone/EventFile/EventFile`, in every standalone build with ROOT, reads the file into the
+standalone's `Event`s, one per event (of `Events` in a file with a trace, else of `Inputs`): the hits, the beam spot,
+the truth of a chosen source, and the seeds, the cleaned ones with one iteration record (the output tracks as its final
+tracks) when the file has a trace, else the input seeds. `Shell::EventFileRead()` prints a line per event.
+`RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile`, in trace builds, adds the trace's records to the same `Event`s;
+`Shell::TraceReadFile()` loads a file and runs `AnRun` over it, and `TraceCompare`, `TraceTruthCompare` and
+`TraceHitOrigin` compare a file with the standalone and report on the truth. `RdfTrace/README.md`, section "Trace
+files", has the details.
 
 ## The package `CmsJuice/MkFit`
 

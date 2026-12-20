@@ -17,6 +17,7 @@ SRCS := $(wildcard ${CORE_DIR}/src/*.cc) \
 
 ifdef WITH_ROOT
 SRCS += $(wildcard ${SADIR}/RntDumper/*.cc)
+SRCS += $(wildcard ${SADIR}/EventFile/*.cc)
 endif
 ifdef MKFIT_TRACE
 SRCS += $(wildcard ${SADIR}/RdfTrace/*.cc)
@@ -52,7 +53,7 @@ DEPS += $(ROOTDF_SRCB:.cc=.d)
 LIB_CORE_DEPS := ${LIB_ROOTDF}
 LIB_CORE_LD_EXTRA := -L.. -lMkFitRootDataFormats
 
-vpath %.cc ${SADIR}/DataFormats ${SADIR}/RntDumper ${SADIR}/RdfTrace
+vpath %.cc ${SADIR}/DataFormats ${SADIR}/RntDumper ${SADIR}/RdfTrace ${SADIR}/EventFile
 endif
 # End ROOT dumpers
 

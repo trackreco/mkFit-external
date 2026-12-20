@@ -1,5 +1,5 @@
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceHitOrigin.h"
-#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
+#include "RecoTracker/MkFitCore/standalone/EventFile/EventFile.h"
 
 #include "RecoTracker/MkFitCore/standalone/ConfigStandalone.h"
 #include "RecoTracker/MkFitCore/standalone/Event.h"
@@ -34,10 +34,10 @@ namespace mkfit {
       int sim_all = -1;
     };
 
-    // Column of a hit's class: 0 unlisted (no digi-sim link), 1 + TraceFileHitOrigin::cls.
+    // Column of a hit's class: 0 unlisted (no digi-sim link), 1 + Origin::cls.
     constexpr int kNCol = 5;
     const char *const kColName[kNCol] = {"unlisted", "none", "own", "secondary", "unknown"};
-    constexpr int kColSec = 1 + TraceFileHitOrigin::kSecondary;
+    constexpr int kColSec = 1 + EventFileHitOrigin::kSecondary;
 
     // Detector part of a layer: 0 pixel barrel, 1 pixel endcap, 2 outer barrel, 3 outer endcap.
     constexpr int kNPart = 4;
@@ -151,7 +151,7 @@ namespace mkfit {
   }
 
   void trace_hit_origin_report(
-      FILE *f, Event &ev, const TraceFileExtras &x, const TraceFileTruth &truth_w1, int rule, const Event *sample) {
+      FILE *f, Event &ev, const EventFileExtras &x, const EventFileTruth &truth_w1, int rule, const Event *sample) {
     const int n_layers = Config::TrkInfo.n_layers();
 
     // The hit origin by (layer, index).
@@ -162,7 +162,7 @@ namespace mkfit {
       for (std::size_t k = 0; k < l.hit.size(); ++k) {
         Origin &o = origin[hkey(l.layer, l.hit[k])];
         o.cls = l.cls_all[k];
-        o.sec_only = l.cls_all[k] == TraceFileHitOrigin::kSecondary && l.f_own[k] + l.f_pu_own[k] <= 0.f;
+        o.sec_only = l.cls_all[k] == EventFileHitOrigin::kSecondary && l.f_own[k] + l.f_pu_own[k] <= 0.f;
         o.sim = l.sim[k];
         o.f_own = l.f_own[k];
         o.f_sec = l.f_sec[k];
@@ -228,7 +228,7 @@ namespace mkfit {
         n_sec0 += o.f_sec > 0;
         n_sec01 += o.f_sec > 0.1f;
         n_sec05 += o.f_sec > 0.5f;
-        if (o.cls == TraceFileHitOrigin::kSecondary)
+        if (o.cls == EventFileHitOrigin::kSecondary)
           ++types[{o.pdg, o.proc}];
       }
       const double n = origin.size();
@@ -244,11 +244,11 @@ namespace mkfit {
           p_unm += o.f_pu_unm;
           n_psec0 += o.f_pu_sec > 0;
           n_psec05 += o.f_pu_sec > 0.5f;
-          if (o.cls == TraceFileHitOrigin::kSecondary) {
+          if (o.cls == EventFileHitOrigin::kSecondary) {
             ++n_sec_cls;
             n_sec_pu += o.f_pu_sec > o.f_sec;
           }
-          if (o.cls == TraceFileHitOrigin::kOwn) {
+          if (o.cls == EventFileHitOrigin::kOwn) {
             ++n_own_cls;
             n_own_pu += o.f_pu_own > o.f_own;
           }

@@ -1,6 +1,6 @@
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceCompare.h"
 
-#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
+#include "RecoTracker/MkFitCore/standalone/EventFile/EventFile.h"
 #include "RecoTracker/MkFitCore/standalone/Event.h"
 #include "RecoTracker/MkFitCore/standalone/TrackExtra.h"
 #include "RecoTracker/MkFitCore/standalone/ConfigStandalone.h"
@@ -79,7 +79,7 @@ namespace mkfit {
 
       // From A's hits: each to the nearest B hit of the same layer and module, within max_dist (cm); a B hit taken
       // once. Keys are A's indices (index spaces n_hits_pixel, n_hits_outer).
-      HitMap(const TrackerInfo &t, const Event &b, const TraceFileInputs &in, double max_dist)
+      HitMap(const TrackerInfo &t, const Event &b, const EventFileInputs &in, double max_dist)
           : ti(t), B(b), by_pos(true), max_d(max_dist) {
         count_b();
         const int nl = b.layerHits_.size();
@@ -788,7 +788,7 @@ namespace mkfit {
 
   //============================================================================
 
-  int trace_compare_map_tracks_to_b(const TrackVec &in, const Event &B, TrackVec &out, const TraceFileExtras *xa) {
+  int trace_compare_map_tracks_to_b(const TrackVec &in, const Event &B, TrackVec &out, const EventFileExtras *xa) {
     const HitMap hm = xa && xa->has_hits ? HitMap(Config::TrkInfo, B, xa->inputs, kMaxHitDist) : HitMap(Config::TrkInfo, B);
     out.clear();
     out.reserve(in.size());
@@ -801,7 +801,7 @@ namespace mkfit {
     return n_bad;
   }
 
-  void trace_compare_same_event(const Event &A, const TraceFileExtras &xa, const Event &B,
+  void trace_compare_same_event(const Event &A, const EventFileExtras &xa, const Event &B,
                                 const TraceCompareOptions &opt) {
     const TrackerInfo &ti = Config::TrkInfo;
     const int n_layers = ti.n_layers();
@@ -841,7 +841,7 @@ namespace mkfit {
         out("A's dead bins: %zu (n_phi_bins %d); B: Config::useDeadModules %d, %zu layers of dead regions\n",
             xa.inputs.dead_layer.size(), xa.inputs.n_phi_bins, (int)Config::useDeadModules,
             internal::deadvectors.size());
-        const TraceFileGeometry here = trace_file_geometry_of_config();
+        const EventFileGeometry here = event_file_geometry_of_config();
         out("geometry: A's md5 %s (stamp '%s'), this run's (B's) md5 %s (stamp '%s'): %s\n",
             xa.inputs.geom_md5.c_str(), xa.inputs.geom_version.c_str(), here.md5.c_str(), here.version.c_str(),
             xa.inputs.geom_md5 == here.md5 ? "the same" : "different");

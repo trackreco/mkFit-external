@@ -18,6 +18,8 @@
 
 #include "RecoTracker/MkFitCore/interface/TrackerInfo.h"
 
+#include "RecoTracker/MkFitCore/standalone/EventFile/EventFile.h"
+
 #ifdef MKFIT_TRACE
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/AnRun.h"
 #include "CmsJuice/Trace/interface/TraceDigest.h"
@@ -1054,7 +1056,7 @@ namespace mkfit {
                             const char *digest_truth_fname, const char *truth_source) {
     printf("\n######### Shell::TraceReadFile() -- %s\n\n", fname);
 
-    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    const std::vector<EventFileEvent> fevs = event_file_events(fname);
     std::vector<Event *> evs;
     for (int i = 0; i < (int) fevs.size(); ++i)
       evs.push_back(new Event(i + 1, Config::TrkInfo.n_layers()));
@@ -1086,8 +1088,8 @@ namespace mkfit {
 
     // The seeds, the tracks and the truth, as far as the file has them. With truth the records get it
     // (apply_trace_truth()) and the Event is left as ProcessEventStd() leaves it; without, the records stay as loaded.
-    std::vector<TraceFileExtras> extras;
-    const TraceFileExtrasInfo xi = trace_file_load_extras(fname, fevs, extras, truth_source ? truth_source : "tp");
+    std::vector<EventFileExtras> extras;
+    const EventFileLoadInfo xi = event_file_load(fname, fevs, extras, truth_source ? truth_source : "tp");
     if (truth_source && std::string(truth_source) != "tp")
       printf("Shell::TraceReadFile: truth source '%s'\n", truth_source);
     printf("Shell::TraceReadFile: tracks %s (%d events), truth %s (%d events), inputs %s (%d events with hits, %d with "
@@ -1097,16 +1099,16 @@ namespace mkfit {
            xi.file_has_inputs ? "in the file" : "not in the file", xi.n_with_hits, xi.n_with_inputs, xi.n_orphans,
            xi.seconds);
     // The geometries the file carries, against the one of this run.
-    const TraceFileGeometry geom_here = trace_file_geometry_of_config();
+    const EventFileGeometry geom_here = event_file_geometry_of_config();
     {
-      const std::vector<TraceFileGeometry> geoms = trace_file_geometries(fname);
+      const std::vector<EventFileGeometry> geoms = event_file_geometries(fname);
       if (geoms.empty())
         printf("Shell::TraceReadFile: no geometry in the file; this run's: md5 %s, stamp '%s'\n", geom_here.md5.c_str(),
                geom_here.version.c_str());
       for (int g = 0; g < (int) geoms.size(); ++g)
         printf("Shell::TraceReadFile: geometry %d: md5 %s (of its bytes: %s), stamp '%s', %zu bytes; this run's: md5 %s, "
                "stamp '%s': %s\n",
-               g, geoms[g].md5.c_str(), trace_file_md5(geoms[g].bin).c_str(), geoms[g].version.c_str(),
+               g, geoms[g].md5.c_str(), event_file_md5(geoms[g].bin).c_str(), geoms[g].version.c_str(),
                geoms[g].bin.size(), geom_here.md5.c_str(), geom_here.version.c_str(),
                geoms[g].md5 == geom_here.md5 ? "the same" : "DIFFERENT");
     }
@@ -1114,9 +1116,9 @@ namespace mkfit {
     std::vector<std::string> ev_lines, in_lines;
     for (int i = 0; i < (int) evs.size(); ++i) {
       Event &ev = *evs[i];
-      TraceFileExtras &x = extras[i];
-      trace_file_set_event(ev, x, n_layers);
-      printf("TRACEFILE hits %s %s\n", fevs[i].key_string().c_str(), trace_file_hits_digest(ev).c_str());
+      EventFileExtras &x = extras[i];
+      event_file_set_event(ev, x, n_layers);
+      printf("TRACEFILE hits %s %s\n", fevs[i].key_string().c_str(), event_file_hits_digest(ev).c_str());
       char buf[1024];
       if (x.has_inputs) {
         long long n_hits = 0;
@@ -1151,7 +1153,7 @@ namespace mkfit {
         n_sims_hits += t.nFoundHits() > 0;
       // The seeds' sim tracks: from their hits, as the trace's truth uses them (Event::simInfoForCurrentSeed()),
       // against the writer's association (TruthSeeds, by the seed's label = its input index in cmsRun).
-      std::map<int, const TraceFileTruth::SeedSim *> by_seed;
+      std::map<int, const EventFileTruth::SeedSim *> by_seed;
       bool assoc = false;
       for (const auto &t : x.truth.seeds) {
         by_seed[t.seed] = &t;
@@ -1225,7 +1227,7 @@ namespace mkfit {
                                    bool with_sample, const char *prefix, const char *truth_source) {
     printf("\n######### Shell::TraceHitOriginReport() -- %s, rule %d, event %d\n\n", fname, rule, file_event);
 
-    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    const std::vector<EventFileEvent> fevs = event_file_events(fname);
     if (file_event < 0 || file_event >= (int) fevs.size())
       throw std::runtime_error("Shell::TraceHitOriginReport: no traced event " + std::to_string(file_event) + " in " +
                                fname);
@@ -1233,10 +1235,10 @@ namespace mkfit {
     for (int i = 0; i < (int) fevs.size(); ++i)
       evs.push_back(new Event(i + 1, Config::TrkInfo.n_layers()));
     TraceFileLoadInfo li;
-    std::vector<TraceFileExtras> extras;
+    std::vector<EventFileExtras> extras;
     try {
       li = trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i]; });
-      trace_file_load_extras(fname, fevs, extras, truth_source ? truth_source : "tp");
+      event_file_load(fname, fevs, extras, truth_source ? truth_source : "tp");
       if (!extras[file_event].has_hit_origin || !extras[file_event].has_truth)
         throw std::runtime_error(std::string("Shell::TraceHitOriginReport: no hit origin or no truth for ") +
                                  fevs[file_event].key_string());
@@ -1249,13 +1251,13 @@ namespace mkfit {
            li.seconds);
 
     const int n_layers = Config::TrkInfo.n_layers();
-    std::vector<TraceFileTruth> truth_w1(evs.size());
+    std::vector<EventFileTruth> truth_w1(evs.size());
     for (int i = 0; i < (int) evs.size(); ++i) {
       truth_w1[i] = extras[i].truth;
-      const long long n = extras[i].has_hit_origin ? trace_file_apply_hit_origin_rule(extras[i], rule) : 0;
+      const long long n = extras[i].has_hit_origin ? event_file_apply_hit_origin_rule(extras[i], rule) : 0;
       printf("Shell::TraceHitOriginReport: %s: rule %d took the sim track of %lld hits\n",
              fevs[i].key_string().c_str(), rule, n);
-      trace_file_set_event(*evs[i], extras[i], n_layers);
+      event_file_set_event(*evs[i], extras[i], n_layers);
     }
 
     const Event *sample = nullptr;
@@ -1313,15 +1315,15 @@ namespace mkfit {
     }
     {
       std::unique_ptr<TraceFileWriter> w;
-      TraceFileGeometry geom;
+      EventFileGeometry geom;
       if (fname) {
         w = std::make_unique<TraceFileWriter>(fname);
-        geom = trace_file_geometry_of_config();
+        geom = event_file_geometry_of_config();
       }
       const auto t0 = std::chrono::steady_clock::now();
       long long n_rec = 0;
       for (const Event *ev : ev_vec) {
-        TraceFileEvent fe;
+        EventFileEvent fe;
         fe.run = 1;
         fe.lumi = 1;
         fe.event = ev->evtID();
@@ -1333,11 +1335,11 @@ namespace mkfit {
         for (const Track &t : out_tracks)
           fe.out_labels.push_back(t.label());
         if (w) {
-          const TraceFileExtras x = trace_file_extras_of(*ev);
+          const EventFileExtras x = trace_file_extras_of(*ev);
           fe.pass = w->write(*ev, fe, &x);
           w->write_geometry(fe, geom);
         }
-        printf("TRACEFILE hits %s %s\n", fe.key_string().c_str(), trace_file_hits_digest(*ev).c_str());
+        printf("TRACEFILE hits %s %s\n", fe.key_string().c_str(), event_file_hits_digest(*ev).c_str());
         if (df)
           trace_digest::print_mkfittrace(df, *ev, fe.key_string().c_str());
         n_rec += ev->trCandMetas_.size() + ev->trCandStages_.size() + ev->trCandStates_.size() +
@@ -1381,22 +1383,22 @@ namespace mkfit {
            ev_first, file_event, fname, seed_mode);
 
     // A: the traced event of the file, as TraceReadFile() leaves it.
-    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    const std::vector<EventFileEvent> fevs = event_file_events(fname);
     if (file_event < 0 || file_event >= (int) fevs.size())
       throw std::runtime_error("Shell::TraceCompareFile: no traced event " + std::to_string(file_event) + " in " + fname);
     std::vector<std::unique_ptr<Event>> evs;
     for (int i = 0; i < (int) fevs.size(); ++i)
       evs.push_back(std::make_unique<Event>(i + 1, Config::TrkInfo.n_layers()));
     const TraceFileLoadInfo li = trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i].get(); });
-    std::vector<TraceFileExtras> extras;
-    trace_file_load_extras(fname, fevs, extras, truth_source ? truth_source : "tp");
+    std::vector<EventFileExtras> extras;
+    event_file_load(fname, fevs, extras, truth_source ? truth_source : "tp");
     printf("Shell::TraceCompareFile: %d traced events, %lld records loaded in %.2f s; comparing %s\n",
            (int) fevs.size(), li.n_records, li.seconds, fevs[file_event].key_string().c_str());
     for (int i = 0; i < (int) evs.size(); ++i)
       if (i != file_event)
         evs[i]->clear_trace();
     Event &A = *evs[file_event];
-    trace_file_set_event(A, extras[file_event], Config::TrkInfo.n_layers());
+    event_file_set_event(A, extras[file_event], Config::TrkInfo.n_layers());
 
     // B: this Shell's event, traced as TraceWriteFile() traces it, its current seeds its own.
     Event *B = nullptr;
@@ -1457,7 +1459,7 @@ namespace mkfit {
            truth_source, file_event, fname, ev_first);
 
     // A: the traced event of the file with the chosen truth.
-    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    const std::vector<EventFileEvent> fevs = event_file_events(fname);
     if (file_event < 0 || file_event >= (int) fevs.size())
       throw std::runtime_error("Shell::TraceTruthCompare: no traced event " + std::to_string(file_event) + " in " +
                                fname);
@@ -1465,23 +1467,23 @@ namespace mkfit {
     for (int i = 0; i < (int) fevs.size(); ++i)
       evs.push_back(std::make_unique<Event>(i + 1, Config::TrkInfo.n_layers()));
     trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i].get(); });
-    std::vector<TraceFileExtras> extras;
-    const TraceFileExtrasInfo xi = trace_file_load_extras(fname, fevs, extras, truth_source);
+    std::vector<EventFileExtras> extras;
+    const EventFileLoadInfo xi = event_file_load(fname, fevs, extras, truth_source);
     for (int i = 0; i < (int) evs.size(); ++i)
       if (i != file_event)
         evs[i]->clear_trace();
-    TraceFileExtras &xa = extras[file_event];
+    EventFileExtras &xa = extras[file_event];
     if (!xa.has_truth)
       throw std::runtime_error("Shell::TraceTruthCompare: no truth '" + std::string(truth_source) + "' for " +
                                fevs[file_event].key_string());
     std::string srcs;
-    for (const auto &s : trace_file_truth_sources(fname))
+    for (const auto &s : event_file_truth_sources(fname))
       srcs += " " + s;
     printf("Shell::TraceTruthCompare: the file's truth sources:%s; read '%s'\n", srcs.c_str(), xi.truth_source.c_str());
     Event &A = *evs[file_event];
-    // The truth tables as the file has them, before trace_file_set_event() filters the sim tracks' hits.
-    const TraceFileExtras xa_raw = xa;
-    trace_file_set_event(A, xa, Config::TrkInfo.n_layers());
+    // The truth tables as the file has them, before event_file_set_event() filters the sim tracks' hits.
+    const EventFileExtras xa_raw = xa;
+    event_file_set_event(A, xa, Config::TrkInfo.n_layers());
 
     // B: the sample's event as read, then traced with the file's cleaned seeds.
     GoToEvent(ev_first);
@@ -1555,12 +1557,12 @@ namespace mkfit {
   }
 
   bool Shell::TraceFileWriteGeometry(const char *fname, const char *out_bin, int i) {
-    const std::vector<TraceFileGeometry> geoms = trace_file_geometries(fname);
+    const std::vector<EventFileGeometry> geoms = event_file_geometries(fname);
     if (i < 0 || i >= (int) geoms.size()) {
       printf("Shell::TraceFileWriteGeometry: %s has %zu geometries, no number %d\n", fname, geoms.size(), i);
       return false;
     }
-    const TraceFileGeometry &g = geoms[i];
+    const EventFileGeometry &g = geoms[i];
     FILE *f = fopen(out_bin, "wb");
     if (f == nullptr)
       throw std::runtime_error(std::string("Shell::TraceFileWriteGeometry: can not open ") + out_bin);
@@ -1568,14 +1570,105 @@ namespace mkfit {
     fclose(f);
     if (!ok)
       throw std::runtime_error(std::string("Shell::TraceFileWriteGeometry: can not write ") + out_bin);
-    const TraceFileGeometry here = trace_file_geometry_of_config();
+    const EventFileGeometry here = event_file_geometry_of_config();
     printf("Shell::TraceFileWriteGeometry: %s: geometry %d of %zu, stamp '%s', %zu bytes, md5 %s (of its bytes: %s), "
            "written to %s; this run's geometry: md5 %s, stamp '%s': %s\n",
-           fname, i, geoms.size(), g.version.c_str(), g.bin.size(), g.md5.c_str(), trace_file_md5(g.bin).c_str(),
+           fname, i, geoms.size(), g.version.c_str(), g.bin.size(), g.md5.c_str(), event_file_md5(g.bin).c_str(),
            out_bin, here.md5.c_str(), here.version.c_str(), g.md5 == here.md5 ? "the same" : "different");
     return true;
   }
 #endif
+
+  //===========================================================================
+  // Event files (EventFile/EventFile.h), in every build with ROOT.
+  //===========================================================================
+
+  namespace {
+    // FNV-1a over each track's label, state (parameters, the 15 covariance terms, charge), chi2, score and hits, for
+    // comparing two loads of the same tracks.
+    unsigned long long event_file_tracks_hash(const TrackVec &tv) {
+      unsigned long long h = 0xcbf29ce484222325ull;
+      auto add = [&](const void *p, std::size_t n) {
+        const unsigned char *c = static_cast<const unsigned char *>(p);
+        for (std::size_t i = 0; i < n; ++i) {
+          h ^= c[i];
+          h *= 0x100000001b3ull;
+        }
+      };
+      for (const Track &t : tv) {
+        const int label = t.label(), n_hits = t.nTotalHits();
+        const short charge = t.state().charge;
+        const float cs[2] = {t.chi2(), t.score()};
+        add(&label, sizeof(label));
+        add(t.state().parArray(), 6 * sizeof(float));
+        add(t.state().errArray(), 15 * sizeof(float));
+        add(&charge, sizeof(charge));
+        add(cs, sizeof(cs));
+        add(&n_hits, sizeof(n_hits));
+        for (int k = 0; k < n_hits; ++k) {
+          const int lh[2] = {t.getHitLyr(k), t.getHitIdx(k)};
+          add(lh, sizeof(lh));
+        }
+      }
+      return h;
+    }
+  }  // namespace
+
+  void Shell::EventFileRead(const char *fname, const char *truth_source) {
+    printf("\n######### Shell::EventFileRead() -- %s\n\n", fname);
+
+    const std::vector<EventFileEvent> fevs = event_file_events(fname);
+    std::vector<EventFileExtras> extras;
+    const EventFileLoadInfo xi = event_file_load(fname, fevs, extras, truth_source ? truth_source : "tp");
+    printf("Shell::EventFileRead: %d events (from %s); tracks %s, truth '%s' %s (%d events), inputs %s (%d with "
+           "hits, %d with inputs), input seeds %s (%d events), hit origin %s (%d events); %lld entries without an "
+           "event; in %.2f s\n",
+           (int) fevs.size(), !fevs.empty() && fevs.front().has_trace ? "Events" : "Inputs",
+           xi.file_has_tracks ? "in the file" : "not in the file", truth_source ? truth_source : "tp",
+           xi.file_has_truth ? "in the file" : "not in the file", xi.n_with_truth,
+           xi.file_has_inputs ? "in the file" : "not in the file", xi.n_with_hits, xi.n_with_inputs,
+           xi.file_has_input_seeds ? "in the file" : "not in the file", xi.n_with_input_seeds,
+           xi.file_has_hit_origin ? "in the file" : "not in the file", xi.n_with_hit_origin, xi.n_orphans,
+           xi.seconds);
+    const EventFileGeometry geom_here = event_file_geometry_of_config();
+    {
+      const std::vector<EventFileGeometry> geoms = event_file_geometries(fname);
+      if (geoms.empty())
+        printf("Shell::EventFileRead: no geometry in the file; this run's: md5 %s, stamp '%s'\n", geom_here.md5.c_str(),
+               geom_here.version.c_str());
+      for (int g = 0; g < (int) geoms.size(); ++g)
+        printf("Shell::EventFileRead: geometry %d: md5 %s (of its bytes: %s), stamp '%s', %zu bytes; this run's: md5 "
+               "%s, stamp '%s': %s\n",
+               g, geoms[g].md5.c_str(), event_file_md5(geoms[g].bin).c_str(), geoms[g].version.c_str(),
+               geoms[g].bin.size(), geom_here.md5.c_str(), geom_here.version.c_str(),
+               geoms[g].md5 == geom_here.md5 ? "the same" : "DIFFERENT");
+    }
+
+    const int n_layers = Config::TrkInfo.n_layers();
+    for (int i = 0; i < (int) fevs.size(); ++i) {
+      // One Event at a time: a loaded event of cmsRun holds every index of its cluster collections.
+      Event ev(i + 1, n_layers);
+      EventFileExtras &x = extras[i];
+      event_file_set_event(ev, x, n_layers);
+      long long n_pix = 0, n_out = 0;
+      for (const auto &l : x.inputs.layers) {
+        const bool pix = l.layer >= 0 && l.layer < n_layers && Config::TrkInfo[l.layer].is_pixel();
+        (pix ? n_pix : n_out) += l.idx.size();
+      }
+      const BeamSpot &b = ev.beamSpot_;
+      printf("EVENTFILE %s %s: hits pixel %lld outer %lld (index spaces %d, %d)%s; beam spot x %.9g y %.9g z %.9g "
+             "sigma_z %.9g; input seeds %s%zu (n_seeds_in %d, hash %016llx); seeds in the Event %zu (hash %016llx); "
+             "sim tracks %zu%s (hash %016llx); %s\n",
+             fevs[i].key_string().c_str(), x.has_trace ? "trace" : "no-trace", n_pix, n_out, x.inputs.n_hits_pixel,
+             x.inputs.n_hits_outer, x.has_hits ? "" : " (no Hits)", b.x, b.y, b.z, b.sigmaZ,
+             x.has_input_seeds ? "" : "none, ", x.input_seeds.size(), fevs[i].n_seeds_in,
+             event_file_tracks_hash(x.input_seeds), ev.seedTracks_.size(), event_file_tracks_hash(ev.seedTracks_),
+             ev.simTracks_.size(), x.has_truth ? "" : " (no truth)", event_file_tracks_hash(ev.simTracks_),
+             event_file_hits_digest(ev).c_str());
+      // The Event has copied what it needs; free this event's extras before the next one.
+      x = EventFileExtras();
+    }
+  }
 
   #pragma endregion Standard forward search, traced
 

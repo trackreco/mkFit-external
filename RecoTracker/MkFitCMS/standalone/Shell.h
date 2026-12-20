@@ -242,7 +242,8 @@ namespace mkfit {
     void TraceDigest(int Nevents = -1, const char *fname = "trace-digest.txt", const char *prefix = nullptr,
                      int n_thr = 1);
 
-    // ---- Trace files, in the layout of CmsJuice's MkFit package (RdfTrace/TraceFile.h).
+    // ---- Trace files, in the layout of CmsJuice's MkFit package (RdfTrace/TraceFile.h for the records,
+    // EventFile/EventFile.h for the rest).
     //
     // TraceReadFile() loads every traced event of the trace file fname, written
     // by cmsRun's MkFitJuiceWriter or by TraceWriteFile(), into an Event, in file
@@ -252,7 +253,7 @@ namespace mkfit {
     // RunBasicSeedCandCheck(), RunSimTrackEfficiency(),
     // Run_Stage2_RootState_QualityCheck(), Run_Stage2_RootState_Covariance_Check(),
     // canvases to <prefix>.root, log to <prefix>.txt. When the file has the
-    // seeds, the tracks and the truth (RdfTrace/TraceFile.h), the records get
+    // seeds, the tracks and the truth (EventFile/EventFile.h), the records get
     // their truth (apply_trace_truth()) and each Event is left as
     // ProcessEventStd() leaves it; digest_truth_fname then gets the digest of the
     // records with the truth. What needs seed tracks or sim truth the file lacks
@@ -260,11 +261,11 @@ namespace mkfit {
     // Inputs, Geometry), the Events get the hits and the beam spot, and the log
     // says per event what the inputs are and whether the file's geometry is the
     // one this run has (Config::TrkInfo, by md5). Each loaded Event's hits are
-    // printed as a "TRACEFILE hits" line (trace_file_hits_digest()).
+    // printed as a "TRACEFILE hits" line (event_file_hits_digest()).
     void TraceReadFile(const char *fname, const char *digest_fname = nullptr, const char *prefix = "mkfit-tracefile",
                        const char *digest_truth_fname = nullptr);
     // The same with the truth source the Events get ("tp", as above, or a named
-    // source such as "ntuple"; trace_file_truth_sources() lists a file's); a file
+    // source such as "ntuple"; event_file_truth_sources() lists a file's); a file
     // without it throws, except a file without any truth with "tp", which loads
     // without truth.
     void TraceReadFile(const char *fname, const char *digest_fname, const char *prefix, const char *digest_truth_fname,
@@ -273,7 +274,7 @@ namespace mkfit {
     // does and writes the trace into the trace file fname (none if nullptr), with
     // run 1, lumi 1, event = evtID and module "mkFit", and with each event's
     // seeds, tracks, truth and inputs (trace_file_extras_of(); the geometry once,
-    // trace_file_geometry_of_config()), and prints each event's hits as a
+    // event_file_geometry_of_config()), and prints each event's hits as a
     // "TRACEFILE hits" line, as TraceReadFile() does. digest_fname: the digest
     // of the events in memory, as MKFITTRACE lines. With a prefix, the analyses of
     // TraceReadFile() over the events in memory, using only the parts in
@@ -321,9 +322,10 @@ namespace mkfit {
     bool TraceFileWriteGeometry(const char *fname, const char *out_bin, int i = 0);
     // TraceHitOriginReport() loads the traced events of the trace file fname as
     // TraceReadFile() does, changes their truth by the hit-origin rule before
-    // giving it to the Events (0: none; 1: a hit whose charge is mostly a
-    // secondary's has no sim track; 2: as 1, only such hits without any own
-    // charge; trace_file_apply_hit_origin_rule()), and
+    // giving it to the Events (0: none; 1: a hit of class secondary
+    // (EventFileHitOrigin::cls_all: secondaries have the largest part of its
+    // charge) has no sim track; 2: as 1, only such hits without any own
+    // charge; event_file_apply_hit_origin_rule()), and
     // writes the report of traced event file_event (0-based, in file order) into
     // out_fname (RdfTrace/TraceHitOrigin.h). The event must have the hit origin
     // (TruthHitOrigin) and the truth. with_sample: the first event of the
@@ -346,6 +348,21 @@ namespace mkfit {
     void SetTraceTruthMode(int mode);
     int GetTraceTruthMode() const { return m_trace_truth_mode; }
 #endif
+
+    // ---- Event files, in every build with ROOT (EventFile/EventFile.h).
+    //
+    // EventFileRead() lists the events of the event file fname
+    // (event_file_events(): the entries of Events when the file has a trace, else
+    // those of Inputs), loads each in turn into an Event with the truth source
+    // truth_source (event_file_load(), event_file_set_event(); a trace's records
+    // are not read), and prints one EVENTFILE line per event: its key, whether it
+    // has a trace, the hits of Hits in pixel and outer layers (and the index
+    // spaces), the beam spot, the input seeds (InputSeeds) against n_seeds_in,
+    // the seeds the Event got, the sim tracks, and event_file_hits_digest() as
+    // the "TRACEFILE hits" lines of TraceReadFile() print it; with a hash of
+    // each of the three track vectors (label, state, chi2, score, hits). Before
+    // that, one line per geometry of the file, against this run's.
+    void EventFileRead(const char *fname, const char *truth_source = "tp");
 
     // Current default processing. N_events <= 0 means "use the configured
     // event range", see SetEventRangeFirstLast() / SetEventRangeBegCnt().

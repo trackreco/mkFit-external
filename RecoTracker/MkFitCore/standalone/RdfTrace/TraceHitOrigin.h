@@ -10,11 +10,12 @@
 // trace, the backward fit's hits and the output tracks' hits, with the
 // reco-to-sim association of the loaded truth.
 //
-// The classes (TraceFileHitOrigin::cls_all): 1 own (most of the hit's charge
-// from a SimTrack's own particle, signal or pileup), 2 secondary (from
-// secondaries that are not SimTracks: delta rays, interaction products), 3
-// unknown (charge whose sim hit was not found, and the pileup's when the
-// cmsRun job did not have the pileup's sim hits), 0 none; "unlisted" is a hit
+// The classes (EventFileHitOrigin::cls_all), by the largest of three parts of
+// the hit's charge, own winning a tie, then secondary: 1 own (from a SimTrack's
+// own particle, signal or pileup), 2 secondary (from secondaries that are not
+// SimTracks: delta rays, interaction products), 3 unknown (charge whose sim hit
+// was not found, and the pileup's when the cmsRun job did not have the
+// pileup's sim hits), 0 none; "unlisted" is a hit
 // without any digi-sim link. For a file without the pileup's fields cls_all is
 // cls, the signal's classes, with all pileup charge unknown.
 
@@ -24,8 +25,8 @@
 namespace mkfit {
 
   class Event;
-  struct TraceFileExtras;
-  struct TraceFileTruth;
+  struct EventFileExtras;
+  struct EventFileTruth;
 
   // The reco-to-sim association of an Event's output tracks under its truth, and the sim-track efficiency of AnRun's
   // MTV selection without its charge cut (AnRun::RunSimTrackEfficiency()), as section 5 of trace_hit_origin_report()
@@ -46,8 +47,8 @@ namespace mkfit {
   bool trace_sim_track_selected(const Event &ev, int sim);
 
   // Writes the report of one loaded traced event into f:
-  //   ev        as trace_file_set_event() left it, with the truth of x (possibly changed by a rule,
-  //             trace_file_apply_hit_origin_rule());
+  //   ev        as event_file_set_event() left it, with the truth of x (possibly changed by a rule,
+  //             event_file_apply_hit_origin_rule());
   //   x         its extras, with the hit origin and the inputs;
   //   truth_w1  the event's truth as the file has it, before any rule;
   //   rule      the rule applied, for the log;
@@ -59,7 +60,7 @@ namespace mkfit {
   // selection without its charge cut) under the loaded truth, by AnRun's default rule and by the MTV-like rule; 5b
   // one line per output track (TRK); 5c one line per sim track of that selection (SIM).
   void trace_hit_origin_report(
-      FILE *f, Event &ev, const TraceFileExtras &x, const TraceFileTruth &truth_w1, int rule, const Event *sample);
+      FILE *f, Event &ev, const EventFileExtras &x, const EventFileTruth &truth_w1, int rule, const Event *sample);
 
 }  // namespace mkfit
 

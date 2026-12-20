@@ -1,7 +1,7 @@
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceTruthCompare.h"
 
 #include "RecoTracker/MkFitCore/standalone/Event.h"
-#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
+#include "RecoTracker/MkFitCore/standalone/EventFile/EventFile.h"
 
 #include "RecoTracker/MkFitCore/interface/Config.h"
 #include "RecoTracker/MkFitCore/interface/TrackerInfo.h"
@@ -43,7 +43,7 @@ namespace mkfit {
 
   }  // namespace
 
-  void trace_truth_compare_sample(const TraceFileExtras &xa, const Event &B, const TraceTruthCompareOptions &opt) {
+  void trace_truth_compare_sample(const EventFileExtras &xa, const Event &B, const TraceTruthCompareOptions &opt) {
     const TrackerInfo &ti = Config::TrkInfo;
     const int nl = ti.n_layers();
     const std::string fname = opt.prefix + "-truth.txt";
@@ -51,7 +51,7 @@ namespace mkfit {
     if (!f)
       throw std::runtime_error("trace_truth_compare_sample: cannot open " + fname);
     const Out out{f};
-    const TraceFileTruth &T = xa.truth;
+    const EventFileTruth &T = xa.truth;
     out("# truth of %s (source '%s') against %s\n", opt.a_name.c_str(), T.source.c_str(), opt.b_name.c_str());
     auto part = [&](int l) { return (ti[l].is_pixel() ? 0 : 2) + (ti[l].is_barrel() ? 0 : 1); };
 
@@ -106,7 +106,7 @@ namespace mkfit {
     };
     // A's labels and states in B's (layer, index).
     std::vector<std::vector<int>> a_lab(nl), a_st(nl);  // a_st: index into the layer's sim_hit_states row, -1 none
-    std::vector<std::vector<const TraceFileTruth::LayerSimHitStates *>> a_st_row(nl);
+    std::vector<std::vector<const EventFileTruth::LayerSimHitStates *>> a_st_row(nl);
     for (int l = 0; l < nl && l < (int)B.layerHits_.size(); ++l) {
       a_lab[l].assign(B.layerHits_[l].size(), -1);
       a_st[l].assign(B.layerHits_[l].size(), -1);

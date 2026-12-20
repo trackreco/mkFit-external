@@ -2,11 +2,11 @@
 #define RecoTracker_MkFitCore_standalone_RdfTrace_TraceTruthCompare_h
 
 // Compares the truth of a traced event loaded from a cmsRun trace file (one
-// truth source of the file, RdfTrace/TraceFile.h) with the truth a standalone
+// truth source of the file, EventFile/EventFile.h) with the truth a standalone
 // sample has for the same physics event (writeMemoryFile's, from the tracking
 // ntuple):
 //
-// - A: the extras of the traced event as trace_file_load_extras() read them,
+// - A: the extras of the traced event as event_file_load() read them,
 //   the truth tables as the file has them (before any filtering). A hit is
 //   (layer, cluster index).
 // - B: the sample's Event as Event::read_in() leaves it (Shell::GoToEvent()),
@@ -36,7 +36,7 @@
 namespace mkfit {
 
   class Event;
-  struct TraceFileExtras;
+  struct EventFileExtras;
 
   struct TraceTruthCompareOptions {
     std::string prefix = "truth-compare";
@@ -44,7 +44,7 @@ namespace mkfit {
     int n_examples = 10;  // examples printed per class of difference
   };
 
-  void trace_truth_compare_sample(const TraceFileExtras &xa, const Event &B, const TraceTruthCompareOptions &opt);
+  void trace_truth_compare_sample(const EventFileExtras &xa, const Event &B, const TraceTruthCompareOptions &opt);
 
 }  // namespace mkfit
 

@@ -91,28 +91,35 @@ Example:
 
 ## Trace files: a trace from cmsRun
 
-`TraceFile.{h,cc}` read and write the event file of CmsJuice (`CmsJuice/README.md` says what it holds,
-`CmsJuice/MkFit/interface/JuiceWriter.h` its layout field by field): the trace's records, `Events`, `Seeds` and
-`Tracks`, the truth by source, the hits and inputs, the geometry and the hit origin. A change of the layout there must
-be made here too. `trace_file_truth_sources()` lists a file's truth sources and `trace_file_load_extras()` reads one by
+The event file of CmsJuice (`CmsJuice/README.md` says what it holds, `CmsJuice/MkFit/interface/JuiceWriter.h` its
+layout field by field) is read in two parts. `../EventFile/EventFile.{h,cc}`, in every build with ROOT, reads
+everything but the trace's records: the events (`Events`, or `Inputs` in a file without a trace), `Seeds` and `Tracks`,
+the truth by source, the hits and inputs, the input seeds, the output tracks (`OutputTracks`), the module settings
+(`ModuleConfig`), the geometry and the hit origin. `TraceFile.{h,cc}`, in trace builds, reads the records and writes
+the layout from the standalone, apart from the tables named below. A change of JuiceWriter's layout must be made in
+the two parts too. `event_file_truth_sources()` lists a file's truth sources and `event_file_load()` reads one by
 name (default "tp"); `s.TraceReadFile()`, `s.TraceHitOriginReport()` and `s.TraceCompareFile()` take the source as an
 argument of an overload. `s.TraceTruthCompare()` compares a source with the truth of a sample's event of the same
-physics event (`TraceTruthCompare.{h,cc}`).
+physics event (`TraceTruthCompare.{h,cc}`). `s.EventFileRead(fname, truth_source)`, in every build with ROOT, loads
+each event of a file into an `Event`, without the records, and prints one line per event.
 
-- `trace_file_events()` reads `Events`; `trace_file_load()` fills one
+- `event_file_events()` reads `Events`; `trace_file_load()` fills one
   `TraceStore` per row with that event's records and checks every record's key
-  and the counts. `trace_file_load_extras()` reads the tracks and the truth.
+  and the counts. `event_file_load()` reads the tracks and the truth.
   `TraceFileWriter` writes the same layout from the standalone
   (`trace_file_extras_of()` gives a standalone `Event`'s tracks and truth),
   with one more column in `Tracks`, `seed_idx`, each track's seed: the
-  standalone's seed labels are sim tracks, not unique.
+  standalone's seed labels are sim tracks, not unique. It does not write
+  `InputSeeds`, `OutputTracks`, `ModuleConfig`, a named truth source, or the
+  `Inputs` fields `eoh_label`, `bs_label`, `bsp_label` and `bsp_*`.
 - `s.TraceReadFile()` makes an `Event` per row (evtID 1, 2, ... in file order;
   the keys go to the log), writes the digest of the loaded records with
-  `digest_fname` (MKFITTRACE lines, the format of CMSSW's `mkFitTraceDigest`, so
-  the two compare with `diff`), gives each `Event` its tracks and truth
-  (`trace_file_set_event()`), and runs `RunBasicSeedCandCheck()`,
-  `RunSimTrackEfficiency()` and the two stage-2 checks. With truth, the
-  `Event`'s `layerHits_` (one `Hit` per index of a layer, no position, its
+  `digest_fname` (MKFITTRACE lines, the format of CmsJuice's
+  `mkFitTraceDigest`, so the two compare with `diff`), gives each `Event` its
+  tracks and truth (`event_file_set_event()`), and runs
+  `RunBasicSeedCandCheck()`, `RunSimTrackEfficiency()` and the two stage-2
+  checks. With truth, the `Event`'s `layerHits_` (one `Hit` per index of a
+  layer: the hit of `Hits` where the file has one, else an empty `Hit`; its
   `mcHitID` pointing at its truth), `simHitsInfo_`, `simTracks_`, `seedTracks_`
   (the cleaned seeds) and one iteration record (`Event::iterations_`, index 0:
   the cleaned seeds, the output tracks as its final tracks, each with its seed
