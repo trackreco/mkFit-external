@@ -124,8 +124,8 @@ namespace juice {
 
     ROOT::RNTupleWriteOptions writeOptions(const JuiceWriter::Options& o) {
       ROOT::RNTupleWriteOptions opt;
-      // A hang was seen in cmsRun with implicit MT in ROOT I/O called from a framework thread
-      // (mkfit-notes hgcal-showers, "Several events in flight"). The writer threads give the parallelism instead.
+      // A hang was seen in cmsRun with implicit MT in ROOT I/O called from a framework thread. The writer threads
+      // give the parallelism instead.
       opt.SetUseImplicitMT(ROOT::RNTupleWriteOptions::EImplicitMT::kOff);
       opt.SetCompression(o.compression);
       opt.SetMaxUnzippedPageSize(o.maxUnzippedPageSize);

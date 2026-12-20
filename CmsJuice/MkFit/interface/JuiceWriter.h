@@ -129,7 +129,7 @@
 //   job had no TrackingParticles), f_own, f_sec, f_pu and f_unm (fractions of
 //   the hit's charge: ionisation by a SimTrack's own particle; by a secondary
 //   that is not a SimTrack but carries a SimTrack's id or the id of no
-//   SimTrack; by pileup, whose sim hits the job does not have; signal charge
+//   SimTrack; by pileup, not classified in these fields; signal charge
 //   whose sim hit was not found; the rest is charge without a link, noise),
 //   cls (the largest of own, secondary and unknown = pileup + unmatched:
 //   1, 2, 3; 0 when all three are 0), sec_pdg and sec_proc (the particle type
