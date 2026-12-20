@@ -267,15 +267,33 @@ namespace mkfit {
     // TraceStore's record-time information, from this Event's current seeds and
     // sim hits: tr_mc_match() tells whether a hit was made by the seed's sim
     // track, tr_mc_track_id() gives a sim hit's track, -2 for an id out of range.
-    int tr_event_id() const override { return evtID_; }
-    int tr_seed_label(int seed_idx) const override { return currentSeed(seed_idx).label(); }
+    //
+    // With tr_truth_masked, tr_event_id(), tr_seed_label(), tr_mc_match() and
+    // tr_mc_track_id() answer as a plain TraceStore does, as in cmsRun;
+    // apply_trace_truth(*this, *this) afterwards, unmasked, gives the records
+    // their truth (Shell::SetTraceTruthMode()). tr_mc_hit_id() is not a hook's
+    // question and is never masked.
+    bool tr_truth_masked = false;
+    int tr_event_id() const override { return tr_truth_masked ? TraceStore::tr_event_id() : evtID_; }
+    int tr_seed_label(int seed_idx) const override {
+      return tr_truth_masked ? TraceStore::tr_seed_label(seed_idx) : currentSeed(seed_idx).label();
+    }
     bool tr_mc_match(int seed_idx, int mc_hit_id) const override {
+      if (tr_truth_masked)
+        return TraceStore::tr_mc_match(seed_idx, mc_hit_id);
       return simInfoForCurrentSeed(seed_idx).label == simHitsInfo_[mc_hit_id].mcTrackID();
     }
     int tr_mc_track_id(int mc_hit_id) const override {
+      if (tr_truth_masked)
+        return TraceStore::tr_mc_track_id(mc_hit_id);
       if (mc_hit_id >= 0 && mc_hit_id < (int)simHitsInfo_.size())
         return simHitsInfo_[mc_hit_id].mcTrackID();
       return -2;
+    }
+    int tr_mc_hit_id(int layer, int hit_idx) const override {
+      if (layer >= 0 && layer < (int)layerHits_.size() && hit_idx >= 0 && hit_idx < (int)layerHits_[layer].size())
+        return layerHits_[layer][hit_idx].mcHitID();
+      return -1;
     }
 
     // The seeds of all iteration records, concatenated in record order by build_trace_maps_etc(), for the RDF
@@ -285,6 +303,14 @@ namespace mkfit {
     mutable SeedVecInsp seedVecInsp_; // describe mixture of input seeds for HLT setup
 
     // Aggregators, maps
+    // build_trace_maps(): the index maps below, from the records alone; changes no
+    // record. A trace loaded from a file without truth gets these and the seed
+    // maps (EventFile/EventFile.h).
+    // build_trace_maps_etc(): build_trace_maps(), then TrCandState::search_id,
+    // trSeeds_, trSeedIdxByMeta_, trMetaBySeed_, the per-meta sim info and
+    // TrCandMeta::sim, from the iteration records and this Event's sim
+    // information.
+    void build_trace_maps();
     void build_trace_maps_etc();
 
     std::vector<int> trRootCands_;

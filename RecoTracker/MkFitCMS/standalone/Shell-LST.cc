@@ -20,6 +20,11 @@
 
 #ifdef MKFIT_TRACE
 #include "RecoTracker/MkFitCore/standalone/RdfTrace/AnRun.h"
+#include "CmsJuice/Trace/interface/TraceDigest.h"
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile.h"
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceCompare.h"
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceHitOrigin.h"
+#include "RecoTracker/MkFitCore/standalone/RdfTrace/TraceTruthCompare.h"
 #endif
 
 #include "TROOT.h"
@@ -31,6 +36,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <map>
+#include <memory>
 #include <mutex>
 
 namespace mkfit {
@@ -784,7 +791,7 @@ namespace mkfit {
       ic.m_steering_params[r].m_fwd_search_pickup = saved[r];
   }
 
-  void Shell::ProcessEventStd(EvCtx &ctx) {
+  void Shell::ProcessEventStd(EvCtx &ctx, SeedSelect_e seed_select) {
     printf("\n##### BEG Event %d ##### standard forward search\n\n", ctx.ev->evtID());
 
     // Sim-truth cleanup, as in the Hlt path. The trace's mc_match comes off
@@ -793,7 +800,19 @@ namespace mkfit {
 
     // ProcessEvent() records the iteration in the event (Event::iterations_), for quality_val(), the probes and the
     // tracing; ctx.tracks holds the tracks after the cleaner.
-    ProcessEvent(ctx, SS_UseAll);
+#ifdef MKFIT_TRACE
+    ctx.ev->tr_truth_masked = m_trace_truth_mode != 0;
+#endif
+
+    ProcessEvent(ctx, seed_select);
+
+#ifdef MKFIT_TRACE
+    // The truth after the search (SetTraceTruthMode(2)), while the current seeds
+    // are still this event's.
+    ctx.ev->tr_truth_masked = false;
+    if (m_trace_truth_mode == 2 && ctx.ev->currentSeedTracks_)
+      apply_trace_truth(*ctx.ev, *ctx.ev);
+#endif
 
     {
       // quality_val() ends in add_to_quality_sum(), which writes the static
@@ -952,6 +971,609 @@ namespace mkfit {
     ar->WriteCanvasGroupsToFile();
 
     export_AnRun(ar);
+  }
+
+  // The trace of each event of the range, as TraceFwdSearch() runs it, reduced
+  // to a digest (CmsJuice/Trace/interface/TraceDigest.h): one line per record vector with its
+  // size and a hash of its contents, written to fname. Two builds trace the same
+  // events identically when their files are equal. With a prefix, the events
+  // then go through TraceFwdSearch()'s AnRun analysis, which writes <prefix>.root
+  // and <prefix>.txt; without one they are deleted.
+  void Shell::TraceDigest(int Nevents, const char *fname, const char *prefix, int n_thr) {
+    std::vector<const Event*> ev_vec;
+
+    int ev_first, ev_last;
+    resolve_event_range(Nevents, ev_first, ev_last);
+    if (n_thr < 0)
+      n_thr = Config::numThreadsEvents;
+    printf("\n######### Shell::TraceDigest() -- events [%d, %d], n_thr = %d, digest to %s.\n\n",
+           ev_first, ev_last, n_thr, fname);
+
+    collect_events_std(ev_first, ev_last, n_thr, ev_vec);
+
+    FILE *f = fopen(fname, "w");
+    if (f == nullptr)
+      throw std::runtime_error(std::string("Shell::TraceDigest: can not open ") + fname);
+    trace_digest::print_header(f);
+    for (const Event *ev : ev_vec)
+      trace_digest::print(f, *ev, ev->evtID());
+    fclose(f);
+
+    if (prefix == nullptr) {
+      for (const Event *ev : ev_vec)
+        delete ev;
+      return;
+    }
+
+    AnRun *ar = new AnRun(*tracker_info());
+    ar->SetPrefix(prefix);
+    ar->SetupRdfEvent(ev_vec);
+
+    ar->RunBasicSeedCandCheck();
+    ar->RunSimTrackEfficiency();
+
+    ar->DrawCanvasGroups();
+    ar->WriteCanvasGroupsToFile();
+
+    export_AnRun(ar);
+  }
+
+  void Shell::SetTraceTruthMode(int mode) {
+    if (mode < 0 || mode > 2)
+      throw std::runtime_error("Shell::SetTraceTruthMode: mode must be 0, 1 or 2");
+    m_trace_truth_mode = mode;
+    printf("Shell::SetTraceTruthMode: %d (%s)\n", mode,
+           mode == 0 ? "truth from the Event at record time" :
+           mode == 1 ? "no truth, as a plain TraceStore" : "no truth at record time, apply_trace_truth() after");
+  }
+
+  //===========================================================================
+  // Trace files (RdfTrace/TraceFile.h): the layout of CmsJuice's MkFit package.
+  //===========================================================================
+
+  namespace {
+    // The analyses of TraceReadFile() and TraceWriteFile(): the event-based ones
+    // with parts that read the trace records alone.
+    void run_trace_file_analyses(AnRun *ar) {
+      ar->RunBasicSeedCandCheck();
+      ar->RunSimTrackEfficiency();
+      ar->Run_Stage2_RootState_QualityCheck();
+      ar->Run_Stage2_RootState_Covariance_Check();
+
+      ar->DrawCanvasGroups();
+      ar->WriteCanvasGroupsToFile();
+    }
+  }
+
+  void Shell::TraceReadFile(const char *fname, const char *digest_fname, const char *prefix,
+                            const char *digest_truth_fname) {
+    TraceReadFile(fname, digest_fname, prefix, digest_truth_fname, "tp");
+  }
+
+  void Shell::TraceReadFile(const char *fname, const char *digest_fname, const char *prefix,
+                            const char *digest_truth_fname, const char *truth_source) {
+    printf("\n######### Shell::TraceReadFile() -- %s\n\n", fname);
+
+    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    std::vector<Event *> evs;
+    for (int i = 0; i < (int) fevs.size(); ++i)
+      evs.push_back(new Event(i + 1, Config::TrkInfo.n_layers()));
+    TraceFileLoadInfo li;
+    try {
+      li = trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i]; });
+    } catch (...) {
+      for (Event *ev : evs)
+        delete ev;
+      throw;
+    }
+    printf("Shell::TraceReadFile: %d events, %lld records in %.2f s; %lld records not at the index of their id\n",
+           (int) fevs.size(), li.n_records, li.seconds, li.n_id_misplaced);
+
+    if (digest_fname) {
+      FILE *f = fopen(digest_fname, "w");
+      if (f == nullptr)
+        throw std::runtime_error(std::string("Shell::TraceReadFile: can not open ") + digest_fname);
+      fprintf(f, "# %s: %d traced events, loaded\n", fname, (int) fevs.size());
+      for (int i = 0; i < (int) evs.size(); ++i)
+        trace_digest::print_mkfittrace(f, *evs[i], fevs[i].key_string().c_str());
+      fclose(f);
+    }
+
+    if (evs.empty()) {
+      printf("Shell::TraceReadFile: no traced events in %s, nothing to analyse.\n", fname);
+      return;
+    }
+
+    // The seeds, the tracks and the truth, as far as the file has them. With truth the records get it
+    // (apply_trace_truth()) and the Event is left as ProcessEventStd() leaves it; without, the records stay as loaded.
+    std::vector<TraceFileExtras> extras;
+    const TraceFileExtrasInfo xi = trace_file_load_extras(fname, fevs, extras, truth_source ? truth_source : "tp");
+    if (truth_source && std::string(truth_source) != "tp")
+      printf("Shell::TraceReadFile: truth source '%s'\n", truth_source);
+    printf("Shell::TraceReadFile: tracks %s (%d events), truth %s (%d events), inputs %s (%d events with hits, %d with "
+           "inputs); %lld entries without an event; in %.2f s\n",
+           xi.file_has_tracks ? "in the file" : "not in the file", xi.n_with_tracks,
+           xi.file_has_truth ? "in the file" : "not in the file", xi.n_with_truth,
+           xi.file_has_inputs ? "in the file" : "not in the file", xi.n_with_hits, xi.n_with_inputs, xi.n_orphans,
+           xi.seconds);
+    // The geometries the file carries, against the one of this run.
+    const TraceFileGeometry geom_here = trace_file_geometry_of_config();
+    {
+      const std::vector<TraceFileGeometry> geoms = trace_file_geometries(fname);
+      if (geoms.empty())
+        printf("Shell::TraceReadFile: no geometry in the file; this run's: md5 %s, stamp '%s'\n", geom_here.md5.c_str(),
+               geom_here.version.c_str());
+      for (int g = 0; g < (int) geoms.size(); ++g)
+        printf("Shell::TraceReadFile: geometry %d: md5 %s (of its bytes: %s), stamp '%s', %zu bytes; this run's: md5 %s, "
+               "stamp '%s': %s\n",
+               g, geoms[g].md5.c_str(), trace_file_md5(geoms[g].bin).c_str(), geoms[g].version.c_str(),
+               geoms[g].bin.size(), geom_here.md5.c_str(), geom_here.version.c_str(),
+               geoms[g].md5 == geom_here.md5 ? "the same" : "DIFFERENT");
+    }
+    const int n_layers = Config::TrkInfo.n_layers();
+    std::vector<std::string> ev_lines, in_lines;
+    for (int i = 0; i < (int) evs.size(); ++i) {
+      Event &ev = *evs[i];
+      TraceFileExtras &x = extras[i];
+      trace_file_set_event(ev, x, n_layers);
+      printf("TRACEFILE hits %s %s\n", fevs[i].key_string().c_str(), trace_file_hits_digest(ev).c_str());
+      char buf[1024];
+      if (x.has_inputs) {
+        long long n_hits = 0;
+        int n_lay = 0;
+        for (const auto &l : x.inputs.layers) {
+          n_hits += l.idx.size();
+          n_lay += !l.idx.empty();
+        }
+        const BeamSpot &b = x.inputs.beam_spot;
+        snprintf(buf, sizeof(buf),
+                 "inputs: hits %lld in %d layers (index spaces: pixel %d, outer %d); beam spot x %.9g y %.9g z %.9g "
+                 "sigma_z %.9g width_x %.9g width_y %.9g dxdz %.9g dydz %.9g; dead bins %zu; geometry md5 %s ('%s', %s)",
+                 n_hits, n_lay, x.inputs.n_hits_pixel, x.inputs.n_hits_outer, b.x, b.y, b.z, b.sigmaZ, b.beamWidthX,
+                 b.beamWidthY, b.dxdz, b.dydz, x.inputs.dead_layer.size(), x.inputs.geom_md5.c_str(),
+                 x.inputs.geom_version.c_str(), x.inputs.geom_md5 == geom_here.md5 ? "this run's" : "NOT this run's");
+      } else {
+        snprintf(buf, sizeof(buf), "inputs: none%s", x.has_hits ? " (hits only)" : "");
+      }
+      in_lines.push_back(buf);
+      if (!x.has_truth) {
+        snprintf(buf, sizeof(buf), "seeds %s, no truth", x.has_seeds ? "loaded" : "absent");
+        ev_lines.push_back(buf);
+        continue;
+      }
+      long long n_hits = 0, n_hits_sim = 0;
+      for (const auto &l : x.truth.layers) {
+        n_hits += l.n_hits;
+        n_hits_sim += l.hit.size();
+      }
+      int n_sims_hits = 0;
+      for (const Track &t : ev.simTracks_)
+        n_sims_hits += t.nFoundHits() > 0;
+      // The seeds' sim tracks: from their hits, as the trace's truth uses them (Event::simInfoForCurrentSeed()),
+      // against the writer's association (TruthSeeds, by the seed's label = its input index in cmsRun).
+      std::map<int, const TraceFileTruth::SeedSim *> by_seed;
+      bool assoc = false;
+      for (const auto &t : x.truth.seeds) {
+        by_seed[t.seed] = &t;
+        assoc = assoc || t.best_sim >= 0;
+      }
+      int n_lab = 0, n_sim = 0, n_best = 0, n_eq_sim = 0, n_eq_best = 0;
+      for (int k = 0; k < (int) ev.seedTracks_.size(); ++k) {
+        const int lab = ev.simInfoForCurrentSeed(k).label;
+        n_lab += lab >= 0;
+        auto it = by_seed.find(ev.seedTracks_[k].label());
+        if (!assoc || it == by_seed.end())
+          continue;
+        n_sim += it->second->sim >= 0;
+        n_best += it->second->best_sim >= 0;
+        n_eq_sim += lab >= 0 && lab == it->second->sim;
+        n_eq_best += lab >= 0 && lab == it->second->best_sim;
+      }
+      int n_meta_cand = 0, n_hm_match = 0, n_bk_sim = 0;
+      for (const TrCandMeta &m : ev.trCandMetas_)
+        n_meta_cand += m.sim >= 0;
+      for (const TrHitMatch &m : ev.trHitMatches_)
+        n_hm_match += m.mc_match;
+      for (const TrBkFitUpdate &u : ev.trBkFitUpdates_)
+        n_bk_sim += u.mc_track_id >= 0;
+      snprintf(buf, sizeof(buf),
+               "truth: hits %lld (index space), %lld with a sim track; sim tracks %d, %d with hits; "
+               "seeds %d, %d with a sim label from their hits; association (TruthSeeds): %s sim %d (equal %d), best %d "
+               "(equal %d); metas with a sim %d of %d; hit matches mc_match %d of %d; bkfit updates with a sim %d of %d",
+               n_hits, n_hits_sim, (int) ev.simTracks_.size(), n_sims_hits, (int) ev.seedTracks_.size(), n_lab,
+               assoc ? "" : "none,", n_sim, n_eq_sim, n_best, n_eq_best, n_meta_cand, (int) ev.trCandMetas_.size(),
+               n_hm_match, (int) ev.trHitMatches_.size(), n_bk_sim, (int) ev.trBkFitUpdates_.size());
+      ev_lines.push_back(buf);
+    }
+
+    if (digest_truth_fname) {
+      FILE *f = fopen(digest_truth_fname, "w");
+      if (f == nullptr)
+        throw std::runtime_error(std::string("Shell::TraceReadFile: can not open ") + digest_truth_fname);
+      fprintf(f, "# %s: %d traced events, loaded, with the file's truth applied\n", fname, (int) fevs.size());
+      for (int i = 0; i < (int) evs.size(); ++i)
+        trace_digest::print_mkfittrace(f, *evs[i], fevs[i].key_string().c_str());
+      fclose(f);
+    }
+
+    AnRun *ar = new AnRun(*tracker_info());
+    ar->SetPrefix(prefix);
+    an_printf("### trace file %s, %d traced events, loaded in %.2f s\n", fname, (int) fevs.size(), li.seconds);
+    for (int i = 0; i < (int) fevs.size(); ++i) {
+      long long n = 0;
+      for (int k = 0; k < 7; ++k)
+        n += fevs[i].n_rec[k];
+      an_printf("### trace file event %d: %s seeds_in=%d seeds=%d tracks=%d records=%lld\n", i + 1,
+                fevs[i].key_string().c_str(), fevs[i].n_seeds_in, fevs[i].n_seeds, fevs[i].n_tracks, n);
+      an_printf("### trace file event %d: %s\n", i + 1, ev_lines[i].c_str());
+      an_printf("### trace file event %d: %s\n", i + 1, in_lines[i].c_str());
+    }
+    std::vector<const Event *> ev_vec(evs.begin(), evs.end());
+    ar->SetupRdfEvent(ev_vec);
+
+    run_trace_file_analyses(ar);
+
+    export_AnRun(ar);
+  }
+
+  void Shell::TraceHitOriginReport(const char *fname, const char *out_fname, int rule, int file_event,
+                                   bool with_sample, const char *prefix) {
+    TraceHitOriginReport(fname, out_fname, rule, file_event, with_sample, prefix, "tp");
+  }
+
+  void Shell::TraceHitOriginReport(const char *fname, const char *out_fname, int rule, int file_event,
+                                   bool with_sample, const char *prefix, const char *truth_source) {
+    printf("\n######### Shell::TraceHitOriginReport() -- %s, rule %d, event %d\n\n", fname, rule, file_event);
+
+    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    if (file_event < 0 || file_event >= (int) fevs.size())
+      throw std::runtime_error("Shell::TraceHitOriginReport: no traced event " + std::to_string(file_event) + " in " +
+                               fname);
+    std::vector<Event *> evs;
+    for (int i = 0; i < (int) fevs.size(); ++i)
+      evs.push_back(new Event(i + 1, Config::TrkInfo.n_layers()));
+    TraceFileLoadInfo li;
+    std::vector<TraceFileExtras> extras;
+    try {
+      li = trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i]; });
+      trace_file_load_extras(fname, fevs, extras, truth_source ? truth_source : "tp");
+      if (!extras[file_event].has_hit_origin || !extras[file_event].has_truth)
+        throw std::runtime_error(std::string("Shell::TraceHitOriginReport: no hit origin or no truth for ") +
+                                 fevs[file_event].key_string());
+    } catch (...) {
+      for (Event *ev : evs)
+        delete ev;
+      throw;
+    }
+    printf("Shell::TraceHitOriginReport: %d events, %lld records in %.2f s\n", (int) fevs.size(), li.n_records,
+           li.seconds);
+
+    const int n_layers = Config::TrkInfo.n_layers();
+    std::vector<TraceFileTruth> truth_w1(evs.size());
+    for (int i = 0; i < (int) evs.size(); ++i) {
+      truth_w1[i] = extras[i].truth;
+      const long long n = extras[i].has_hit_origin ? trace_file_apply_hit_origin_rule(extras[i], rule) : 0;
+      printf("Shell::TraceHitOriginReport: %s: rule %d took the sim track of %lld hits\n",
+             fevs[i].key_string().c_str(), rule, n);
+      trace_file_set_event(*evs[i], extras[i], n_layers);
+    }
+
+    const Event *sample = nullptr;
+    if (with_sample) {
+      int ev_first, ev_last;
+      resolve_event_range(1, ev_first, ev_last);
+      GoToEvent(ev_first);
+      sample = m_ctx.ev;
+      printf("Shell::TraceHitOriginReport: the sample's event %d as the same physics event\n", ev_first);
+    }
+
+    FILE *f = fopen(out_fname, "w");
+    if (f == nullptr)
+      throw std::runtime_error(std::string("Shell::TraceHitOriginReport: can not open ") + out_fname);
+    fprintf(f, "# %s, traced event %d: %s\n", fname, file_event, fevs[file_event].key_string().c_str());
+    if (sample)
+      fprintf(f, "# sample: event %d of the Shell's data file\n", sample->evtID());
+    trace_hit_origin_report(f, *evs[file_event], extras[file_event], truth_w1[file_event], rule, sample);
+    fclose(f);
+    printf("Shell::TraceHitOriginReport: report in %s\n", out_fname);
+
+    if (!prefix) {
+      for (Event *ev : evs)
+        delete ev;
+      return;
+    }
+    AnRun *ar = new AnRun(*tracker_info());
+    ar->SetPrefix(prefix);
+    an_printf("### trace file %s, %d traced events, hit-origin rule %d\n", fname, (int) fevs.size(), rule);
+    std::vector<const Event *> ev_vec(evs.begin(), evs.end());
+    ar->SetupRdfEvent(ev_vec);
+    run_trace_file_analyses(ar);
+    export_AnRun(ar);
+  }
+
+  void Shell::TraceWriteFile(int Nevents, const char *fname, const char *digest_fname, const char *prefix,
+                             int content_mask, int n_thr) {
+    std::vector<const Event *> ev_vec;
+
+    int ev_first, ev_last;
+    resolve_event_range(Nevents, ev_first, ev_last);
+    if (n_thr < 0)
+      n_thr = Config::numThreadsEvents;
+    printf("\n######### Shell::TraceWriteFile() -- events [%d, %d], n_thr = %d, trace file %s.\n\n",
+           ev_first, ev_last, n_thr, fname ? fname : "(none)");
+
+    collect_events_std(ev_first, ev_last, n_thr, ev_vec);
+
+    FILE *df = nullptr;
+    if (digest_fname) {
+      df = fopen(digest_fname, "w");
+      if (df == nullptr)
+        throw std::runtime_error(std::string("Shell::TraceWriteFile: can not open ") + digest_fname);
+      fprintf(df, "# %d traced events, in memory\n", (int) ev_vec.size());
+    }
+    {
+      std::unique_ptr<TraceFileWriter> w;
+      TraceFileGeometry geom;
+      if (fname) {
+        w = std::make_unique<TraceFileWriter>(fname);
+        geom = trace_file_geometry_of_config();
+      }
+      const auto t0 = std::chrono::steady_clock::now();
+      long long n_rec = 0;
+      for (const Event *ev : ev_vec) {
+        TraceFileEvent fe;
+        fe.run = 1;
+        fe.lumi = 1;
+        fe.event = ev->evtID();
+        fe.module = "mkFit";
+        fe.n_seeds_in = ev->seedTracks_.size();
+        fe.n_seeds = ev->trSeeds_.size();
+        const TrackVec out_tracks = ev->allFinalTracks();
+        fe.n_tracks = out_tracks.size();
+        for (const Track &t : out_tracks)
+          fe.out_labels.push_back(t.label());
+        if (w) {
+          const TraceFileExtras x = trace_file_extras_of(*ev);
+          fe.pass = w->write(*ev, fe, &x);
+          w->write_geometry(fe, geom);
+        }
+        printf("TRACEFILE hits %s %s\n", fe.key_string().c_str(), trace_file_hits_digest(*ev).c_str());
+        if (df)
+          trace_digest::print_mkfittrace(df, *ev, fe.key_string().c_str());
+        n_rec += ev->trCandMetas_.size() + ev->trCandStages_.size() + ev->trCandStates_.size() +
+                 ev->trLayerSearches_.size() + ev->trHitMatches_.size() + ev->trKalmanUpdates_.size() +
+                 ev->trBkFitUpdates_.size();
+      }
+      if (w)
+        w->close();
+      printf("Shell::TraceWriteFile: %d events, %lld records%s%s in %.2f s\n", (int) ev_vec.size(), n_rec,
+             fname ? " written into " : "", fname ? fname : "",
+             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    }
+    if (df)
+      fclose(df);
+
+    if (prefix == nullptr) {
+      for (const Event *ev : ev_vec)
+        delete ev;
+      return;
+    }
+
+    AnRun *ar = new AnRun(*tracker_info());
+    ar->SetContentMask(content_mask);
+    ar->SetPrefix(prefix);
+    ar->SetupRdfEvent(ev_vec);
+
+    run_trace_file_analyses(ar);
+
+    export_AnRun(ar);
+  }
+
+  void Shell::TraceCompareFile(const char *fname, int file_event, const char *prefix, int n_detail, int seed_mode) {
+    TraceCompareFile(fname, file_event, prefix, n_detail, seed_mode, "tp", nullptr);
+  }
+
+  void Shell::TraceCompareFile(const char *fname, int file_event, const char *prefix, int n_detail, int seed_mode,
+                               const char *truth_source, const char *an_prefix) {
+    int ev_first, ev_last;
+    resolve_event_range(1, ev_first, ev_last);
+    printf("\n######### Shell::TraceCompareFile() -- event %d of the sample against traced event %d of %s, seed mode %d\n\n",
+           ev_first, file_event, fname, seed_mode);
+
+    // A: the traced event of the file, as TraceReadFile() leaves it.
+    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    if (file_event < 0 || file_event >= (int) fevs.size())
+      throw std::runtime_error("Shell::TraceCompareFile: no traced event " + std::to_string(file_event) + " in " + fname);
+    std::vector<std::unique_ptr<Event>> evs;
+    for (int i = 0; i < (int) fevs.size(); ++i)
+      evs.push_back(std::make_unique<Event>(i + 1, Config::TrkInfo.n_layers()));
+    const TraceFileLoadInfo li = trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i].get(); });
+    std::vector<TraceFileExtras> extras;
+    trace_file_load_extras(fname, fevs, extras, truth_source ? truth_source : "tp");
+    printf("Shell::TraceCompareFile: %d traced events, %lld records loaded in %.2f s; comparing %s\n",
+           (int) fevs.size(), li.n_records, li.seconds, fevs[file_event].key_string().c_str());
+    for (int i = 0; i < (int) evs.size(); ++i)
+      if (i != file_event)
+        evs[i]->clear_trace();
+    Event &A = *evs[file_event];
+    trace_file_set_event(A, extras[file_event], Config::TrkInfo.n_layers());
+
+    // B: this Shell's event, traced as TraceWriteFile() traces it, its current seeds its own.
+    Event *B = nullptr;
+    if (seed_mode == 1) {
+      GoToEvent(ev_first);
+      const int n_bad =
+          trace_compare_map_tracks_to_b(extras[file_event].seeds, *m_ctx.ev, m_ctx.seeds, &extras[file_event]);
+      printf("Shell::TraceCompareFile: %d seeds from the file, %d with a hit this event lacks\n",
+             (int) m_ctx.seeds.size(), n_bad);
+      if (n_bad > 0)
+        throw std::runtime_error("Shell::TraceCompareFile: the file's seeds do not map onto this event's hits");
+      m_preset_seeds_cleaned = true;
+      ProcessEventStd(m_ctx, SS_PreSet);
+      m_preset_seeds_cleaned = false;
+      B = RelinquishEvent();
+    } else if (seed_mode == 2) {
+      // The sample's seeds, labelled by their index as cmsRun labels its seeds (MkFitSeedConverter), instead of
+      // by their sim track (writeMemoryFile).
+      GoToEvent(ev_first);
+      m_ctx.ev->relabelSeedTracksSequentially();
+      ProcessEventStd(m_ctx);
+      B = RelinquishEvent();
+    } else {
+      std::vector<const Event *> ev_vec;
+      collect_events_std(ev_first, ev_first, 1, ev_vec);
+      B = const_cast<Event *>(ev_vec.at(0));
+    }
+    B->setCurrentSeedTracks(B->trSeeds_);
+
+    TraceCompareOptions opt;
+    opt.prefix = prefix;
+    opt.a_name = "traced event " + fevs[file_event].key_string() + " of " + fname;
+    opt.b_name = "event " + std::to_string(ev_first) + " of " + m_in_file + ", traced here with " +
+                 (seed_mode == 1   ? "the file's cleaned seeds"
+                  : seed_mode == 2 ? "the sample's seeds, labelled by their index"
+                                   : "the sample's seeds");
+    opt.n_detail = n_detail;
+    trace_compare_same_event(A, extras[file_event], *B, opt);
+
+    if (an_prefix) {
+      AnRun *ar = new AnRun(*tracker_info());
+      ar->SetPrefix(an_prefix);
+      an_printf("### %s, traced here with seed mode %d, with the sample's truth\n", opt.b_name.c_str(), seed_mode);
+      std::vector<const Event *> ev_vec{B};
+      ar->SetupRdfEvent(ev_vec);
+      run_trace_file_analyses(ar);
+      export_AnRun(ar);
+      return;  // B belongs to the AnRun's events now
+    }
+    delete B;
+  }
+
+  void Shell::TraceTruthCompare(const char *fname, const char *truth_source, const char *prefix, int file_event) {
+    int ev_first, ev_last;
+    resolve_event_range(1, ev_first, ev_last);
+    printf("\n######### Shell::TraceTruthCompare() -- truth '%s' of traced event %d of %s against event %d of the "
+           "sample\n\n",
+           truth_source, file_event, fname, ev_first);
+
+    // A: the traced event of the file with the chosen truth.
+    const std::vector<TraceFileEvent> fevs = trace_file_events(fname);
+    if (file_event < 0 || file_event >= (int) fevs.size())
+      throw std::runtime_error("Shell::TraceTruthCompare: no traced event " + std::to_string(file_event) + " in " +
+                               fname);
+    std::vector<std::unique_ptr<Event>> evs;
+    for (int i = 0; i < (int) fevs.size(); ++i)
+      evs.push_back(std::make_unique<Event>(i + 1, Config::TrkInfo.n_layers()));
+    trace_file_load(fname, fevs, [&](int i) -> TraceStore * { return evs[i].get(); });
+    std::vector<TraceFileExtras> extras;
+    const TraceFileExtrasInfo xi = trace_file_load_extras(fname, fevs, extras, truth_source);
+    for (int i = 0; i < (int) evs.size(); ++i)
+      if (i != file_event)
+        evs[i]->clear_trace();
+    TraceFileExtras &xa = extras[file_event];
+    if (!xa.has_truth)
+      throw std::runtime_error("Shell::TraceTruthCompare: no truth '" + std::string(truth_source) + "' for " +
+                               fevs[file_event].key_string());
+    std::string srcs;
+    for (const auto &s : trace_file_truth_sources(fname))
+      srcs += " " + s;
+    printf("Shell::TraceTruthCompare: the file's truth sources:%s; read '%s'\n", srcs.c_str(), xi.truth_source.c_str());
+    Event &A = *evs[file_event];
+    // The truth tables as the file has them, before trace_file_set_event() filters the sim tracks' hits.
+    const TraceFileExtras xa_raw = xa;
+    trace_file_set_event(A, xa, Config::TrkInfo.n_layers());
+
+    // B: the sample's event as read, then traced with the file's cleaned seeds.
+    GoToEvent(ev_first);
+    TraceTruthCompareOptions topt;
+    topt.prefix = prefix;
+    topt.a_name = "traced event " + fevs[file_event].key_string() + " of " + fname;
+    topt.b_name = "event " + std::to_string(ev_first) + " of " + m_in_file;
+    trace_truth_compare_sample(xa_raw, *m_ctx.ev, topt);
+    printf("Shell::TraceTruthCompare: the truth comparison in %s-truth.txt\n", prefix);
+
+    const int n_bad = trace_compare_map_tracks_to_b(xa.seeds, *m_ctx.ev, m_ctx.seeds, &xa);
+    if (n_bad > 0)
+      throw std::runtime_error("Shell::TraceTruthCompare: the file's seeds do not map onto this event's hits");
+    m_preset_seeds_cleaned = true;
+    ProcessEventStd(m_ctx, SS_PreSet);
+    m_preset_seeds_cleaned = false;
+    std::unique_ptr<Event> B(RelinquishEvent());
+    B->setCurrentSeedTracks(B->trSeeds_);
+
+    const std::string ename = std::string(prefix) + "-eff.txt";
+    FILE *f = fopen(ename.c_str(), "w");
+    if (f == nullptr)
+      throw std::runtime_error("Shell::TraceTruthCompare: can not open " + ename);
+    fprintf(f, "# output tracks and sim tracks: A %s with truth '%s'; B %s traced with A's cleaned seeds, with the "
+            "sample's truth\n",
+            topt.a_name.c_str(), xi.truth_source.c_str(), topt.b_name.c_str());
+    for (int mtv = 0; mtv < 2; ++mtv) {
+      for (int side = 0; side < 2; ++side) {
+        const Event &E = side == 0 ? A : *B;
+        const TraceTrackSimSummary u = trace_track_sim_summary(E, mtv);
+        char line[640];
+        snprintf(line, sizeof(line),
+                 "%s %s: output tracks %lld, fake %lld (%.2f%%); with pT > 0.9, |eta| < 2.5: %lld, fake %lld (%.2f%%); "
+                 "sim tracks %zu, selected %lld, found %lld (%.2f%%), with more than one track %lld\n",
+                 mtv ? "MTV-like rule" : "default rule", side == 0 ? "A" : "B", u.n_trk, u.n_fake,
+                 u.n_trk ? 100. * u.n_fake / u.n_trk : 0., u.n_sel, u.n_sel_fake,
+                 u.n_sel ? 100. * u.n_sel_fake / u.n_sel : 0., E.simTracks_.size(), u.s_sel, u.s_found,
+                 u.s_sel ? 100. * u.s_found / u.s_sel : 0., u.s_dup);
+        fputs(line, f);
+        printf("TRUTHCOMPARE %s", line);
+      }
+    }
+    // The selected sim tracks of each side, found or not, by index, which pairs the same particles only when the
+    // file's truth source numbers the TrackingParticles as the sample's tracking ntuple does ("sim" numbers SimTracks).
+    const TraceTrackSimSummary ua = trace_track_sim_summary(A, false), ub = trace_track_sim_summary(*B, false);
+    long long n_sel_both = 0, n_sel_a = 0, n_sel_b = 0, n_found_both = 0, n_found_a = 0, n_found_b = 0;
+    const int ns = std::min(A.simTracks_.size(), B->simTracks_.size());
+    fprintf(f, "# default rule, sim tracks selected by one side or found by one side: SIM idx sel_A sel_B found_A "
+            "found_B pT eta prod\n");
+    for (int s = 0; s < ns; ++s) {
+      const bool sa = trace_sim_track_selected(A, s), sb = trace_sim_track_selected(*B, s);
+      const bool fa = sa && ua.n_assoc[s] > 0, fb = sb && ub.n_assoc[s] > 0;
+      n_sel_both += sa && sb;
+      n_sel_a += sa && !sb;
+      n_sel_b += sb && !sa;
+      n_found_both += fa && fb;
+      n_found_a += fa && !fb;
+      n_found_b += fb && !fa;
+      if (sa != sb || fa != fb)
+        fprintf(f, "SIM %d %d %d %d %d %.4f %.4f %d\n", s, sa, sb, fa, fb, B->simTracks_[s].pT(),
+                B->simTracks_[s].momEta(), (int)B->simTracks_[s].prodType());
+    }
+    char line[512];
+    snprintf(line, sizeof(line),
+             "default rule, sim tracks by index: selected by both %lld, A only %lld, B only %lld; found by both %lld, "
+             "A only %lld, B only %lld\n",
+             n_sel_both, n_sel_a, n_sel_b, n_found_both, n_found_a, n_found_b);
+    fputs(line, f);
+    printf("TRUTHCOMPARE %s", line);
+    fclose(f);
+  }
+
+  bool Shell::TraceFileWriteGeometry(const char *fname, const char *out_bin, int i) {
+    const std::vector<TraceFileGeometry> geoms = trace_file_geometries(fname);
+    if (i < 0 || i >= (int) geoms.size()) {
+      printf("Shell::TraceFileWriteGeometry: %s has %zu geometries, no number %d\n", fname, geoms.size(), i);
+      return false;
+    }
+    const TraceFileGeometry &g = geoms[i];
+    FILE *f = fopen(out_bin, "wb");
+    if (f == nullptr)
+      throw std::runtime_error(std::string("Shell::TraceFileWriteGeometry: can not open ") + out_bin);
+    const bool ok = fwrite(g.bin.data(), 1, g.bin.size(), f) == g.bin.size();
+    fclose(f);
+    if (!ok)
+      throw std::runtime_error(std::string("Shell::TraceFileWriteGeometry: can not write ") + out_bin);
+    const TraceFileGeometry here = trace_file_geometry_of_config();
+    printf("Shell::TraceFileWriteGeometry: %s: geometry %d of %zu, stamp '%s', %zu bytes, md5 %s (of its bytes: %s), "
+           "written to %s; this run's geometry: md5 %s, stamp '%s': %s\n",
+           fname, i, geoms.size(), g.version.c_str(), g.bin.size(), g.md5.c_str(), trace_file_md5(g.bin).c_str(),
+           out_bin, here.md5.c_str(), here.version.c_str(), g.md5 == here.md5 ? "the same" : "different");
+    return true;
   }
 #endif
 

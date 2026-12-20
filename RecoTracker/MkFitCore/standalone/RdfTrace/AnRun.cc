@@ -185,17 +185,23 @@ void AnRun::RunOldVecBased() {
     C.Add(r.Histo1D("emomPhi"));
 #endif
   };
-  { auto &C = NewCanvasGroup(5,3, "SeedIntoLay3", "Seed propagated into layer 3");
+  // The canvases below need sim truth: the first two cut on seed_gf and mc_match, good_frac_by_meta plots the
+  // per-meta sim info.
+  const bool truth = (ContentOf(EV) & m_content_mask & AC_Truth) != 0;
+  if ( ! truth)
+    an_printf("### AnRun: skipped RunOldVecBased canvases SeedIntoLay3, SeedIntoLay2, good_frac_by_meta -- "
+              "needs sim truth\n");
+  if (truth) { auto &C = NewCanvasGroup(5,3, "SeedIntoLay3", "Seed propagated into layer 3");
     auto r = m_rdf_hitmatch->Filter("cand_step == 0 && seed_gf > 0.9 && layer == 3 && mc_match");
     plot_kalman_stuff(define_kalman_stuff(r), C);
   }
-  { auto &C = NewCanvasGroup(5,3, "SeedIntoLay2", "Seed propagated into layer 2");
+  if (truth) { auto &C = NewCanvasGroup(5,3, "SeedIntoLay2", "Seed propagated into layer 2");
     auto r = m_rdf_hitmatch->Filter("cand_step == 1 && seed_gf > 0.9 && layer == 2 && mc_match");
     plot_kalman_stuff(define_kalman_stuff(r), C);
   }
 
   // ==== hit goodness etc via meta ====
-  { auto &C = NewCanvasGroup(2,2, "good_frac_by_meta", "good_fraction by meta");
+  if (truth) { auto &C = NewCanvasGroup(2,2, "good_frac_by_meta", "good_fraction by meta");
     m_rdf_meta = mkfit::RdfVectorSources::MakeTrCandMetaDF(CTX.ev)
     .Define("seed_gf", [this](int mid) { return EV.trSIFHforSeedByMeta_[mid].good_frac(); }, { "id" })
     .Define("cand_gf", [this](int mid) { return EV.trSIFHforCandByMeta_[mid].good_frac(); }, { "id" })
@@ -242,8 +248,48 @@ void AnRun::RunOldVecBased() {
 
 //====================================================================================
 
+int AnRun::ContentOf(const mkfit::Event &ev) {
+  int c = 0;
+  // Seeds: every meta's seed index, which counts in its own iteration record's seeds, is below the size of trSeeds_.
+  bool seeds = true;
+  for (const TrCandMeta &m : ev.trCandMetas_) {
+    if (m.seed < 0 || m.seed >= (int) ev.trSeeds_.size()) { seeds = false; break; }
+  }
+  if (seeds) c |= AC_Seeds;
+  // Truth: sim tracks, and the per-meta sim info build_trace_maps_etc() made.
+  if ( ! ev.simTracks_.empty() &&
+       ev.trSIFHforSeedByMeta_.size() == ev.trCandMetas_.size() &&
+       ev.trSIFHforCandByMeta_.size() == ev.trCandMetas_.size())
+    c |= AC_Truth;
+  return c;
+}
+
+namespace {
+  const char* content_name(int c) {
+    switch (c & AnRun::AC_All) {
+      case AnRun::AC_Seeds: return "seed tracks";
+      case AnRun::AC_Truth: return "sim truth";
+      case AnRun::AC_All:   return "seed tracks and sim truth";
+      default:              return "neither seed tracks nor sim truth";
+    }
+  }
+}
+
+// The line does not say whether a part is absent or masked, so the skip lines
+// are the same either way; SetupRdfEvent()'s line tells the two apart.
+bool AnRun::Need(int c, const char *what) const {
+  if (Has(c)) return true;
+  an_printf("### AnRun: skipped %s -- needs %s\n", what, content_name(c & ~(m_content & m_content_mask)));
+  return false;
+}
+
 void AnRun::SetupRdfEvent(std::vector<const mkfit::Event*>& ev_vec) {
   m_ev_vec.swap( ev_vec );
+  m_content = AC_All;
+  for (const mkfit::Event* ev : m_ev_vec)
+    m_content &= ContentOf(*ev);
+  an_printf("### AnRun: %d events; all of them carry %s; the analyses use %s\n\n", (int) m_ev_vec.size(),
+            content_name(m_content), content_name(m_content & m_content_mask));
   m_rdf_event = mkfit::RdfSources::MakeEventDF(m_ev_vec)
   .Define("evtID", [](const mkfit::Event* ev) { return ev->evtID(); }, {"event"})
   .Define("meta_id", EV_MAP(trCandMetas_, id))
@@ -273,22 +319,37 @@ void AnRun::RunBasicSeedCandCheck() {
   .Define("cand_bad_pix", EV_GATHER(trSIFHforCandByMeta_, n_pix_bad(), "meta_id" ))
   ;
 
+  const bool seeds = Need(AC_Seeds, "RunBasicSeedCandCheck seed_pt, seed_eta, seed_n_hits, seed_n_hits_vs_eta");
+  const bool truth = Need(AC_Truth, "RunBasicSeedCandCheck seed_gf, cand_gf, cand_good_pix, cand_bad_pix");
+  const bool both = Need(AC_All, "RunBasicSeedCandCheck cand_good_pix_VS_seed_pt, cand_good_pix_VS_seed_eta");
+  if ( ! seeds && ! truth) {
+    an_printf("### AnRun: RunBasicSeedCandCheck has nothing to plot, canvas 'seeds' not made\n");
+    return;
+  }
+
   { auto &C = NewCanvasGroup(4, 3, "seeds", "seed properties");
-    C.AddRealH1D(r, "seed_pt", 100, 0, 10, "s").add_pre(CGrp::logy);
-    C.AddRealH1D(r, "seed_eta", 80, -4, 4, "s");
-    C.AddIntH1D(r, "seed_n_hits", 6, 12, "s");
-    C.Add(r.Histo2D({"seed_n_hits_vs_eta", "seed_n_hits_vs_eta;seed_eta;seed_n_hits",
-                    100, -4, 4, 7, 5.5, 12.5}, "seed_eta", "seed_n_hits" ), "s colz");
-    C.AddRealH1D(r, "seed_gf", 55, -0.05, 1.05, "s");
-    C.AddRealH1D(r, "cand_gf", 55, -0.05, 1.05, "s");
-    C.AddIntH1D(r, "cand_good_pix", 0, 10, "s");
-    C.AddIntH1D(r, "cand_bad_pix", 0, 10, "s");
-    C.AddRealIntH2D(r, "seed_pt", "cand_good_pix", 100, 0, 10, 0, 10, "s lego2");
-    C.AddRealIntH2D(r, "seed_eta", "cand_good_pix", 60, -3, 3, 0, 10, "s lego2");
+    if (seeds) {
+      C.AddRealH1D(r, "seed_pt", 100, 0, 10, "s").add_pre(CGrp::logy);
+      C.AddRealH1D(r, "seed_eta", 80, -4, 4, "s");
+      C.AddIntH1D(r, "seed_n_hits", 6, 12, "s");
+      C.Add(r.Histo2D({"seed_n_hits_vs_eta", "seed_n_hits_vs_eta;seed_eta;seed_n_hits",
+                      100, -4, 4, 7, 5.5, 12.5}, "seed_eta", "seed_n_hits" ), "s colz");
+    }
+    if (truth) {
+      C.AddRealH1D(r, "seed_gf", 55, -0.05, 1.05, "s");
+      C.AddRealH1D(r, "cand_gf", 55, -0.05, 1.05, "s");
+      C.AddIntH1D(r, "cand_good_pix", 0, 10, "s");
+      C.AddIntH1D(r, "cand_bad_pix", 0, 10, "s");
+    }
+    if (both) {
+      C.AddRealIntH2D(r, "seed_pt", "cand_good_pix", 100, 0, 10, 0, 10, "s lego2");
+      C.AddRealIntH2D(r, "seed_eta", "cand_good_pix", 60, -3, 3, 0, 10, "s lego2");
+    }
   }
 }
 
 void AnRun::RunMetaVsSeedDuplicateCheck() {
+  if ( ! Need(AC_Seeds, "RunMetaVsSeedDuplicateCheck (canvas meta_dup)")) return;
 
   auto r = (*m_rdf_event)
   .Define("meta_seed", EV_MAP_SELF(trSeedIdxByMeta_))
@@ -367,6 +428,7 @@ void AnRun::RunMetaVsSeedDuplicateCheck() {
 //==============================================================================
 
 void AnRun::Run_T5_vs_pT5_AsSeeds_DuplicateCount() {
+  if ( ! Need(AC_All, "Run_T5_vs_pT5_AsSeeds_DuplicateCount (canvas Tx_as_seed_sim_stuff)")) return;
 
   auto r = (*m_rdf_event)
   .Define("full_seed_gf", EV_GATHER(trSIFHforSeedByMeta_, good_frac(), "meta_id"))
@@ -467,6 +529,7 @@ void AnRun::Run_T5_vs_pT5_AsSeeds_DuplicateCount() {
 //==============================================================================
 
 void AnRun::Run_T5s_into_Pix() {
+  if ( ! Need(AC_All, "Run_T5s_into_Pix (canvases t5intoPix*, PTL*, cand_pix_*)")) return;
 
   auto r_top = (*m_rdf_event)
   .Define("full_seed_gf", EV_GATHER(trSIFHforSeedByMeta_, good_frac(), "meta_id"))
@@ -772,18 +835,31 @@ void AnRun::Run_Stage2_RootState_QualityCheck() {
 
   auto &C = NewCanvasGroup(4, 3, "stage2_root_state_quality", "Stage 2 Root State Quality");
 
+  // The seed's good-hit fraction is sim truth, its eta comes off trSeeds_; the
+  // rest reads the trace records only.
+  const bool truth = Need(AC_Truth, "Run_Stage2_RootState_QualityCheck seed_gf_all, seed_gf_nan, nan_vs_seedgf");
+  const bool seeds = Need(AC_Seeds, "Run_Stage2_RootState_QualityCheck seed_eta_all, seed_eta_nan, nan_vs_seedeta");
+  const bool both = Need(AC_All, "Run_Stage2_RootState_QualityCheck gf_vs_eta, seed_gf and seed_eta of the NaN cases");
+
   // Count candidates (not events!)
   // Keep the result handle: the summary below reads its bins, so we neither
   // book a second histogram nor trigger a second event loop.
   auto h_nan = r.Histo1D({"has_nan", "NaN Flag;Status;Candidates", 3, -1.5, 1.5}, "has_nan");
   C.Add(h_nan);
-  C.Add(r.Histo1D({"seed_gf_all", "Seed GF (All);GF;Candidates", 55, -0.05, 1.05}, "seed_gf"));
-  C.Add(r.Histo1D({"seed_gf_nan", "Seed GF (NaN);GF;Candidates", 55, -0.05, 1.05}, "seed_gf_nan"));
-  C.Add(r.Histo1D({"seed_eta_all", "Seed #eta (All);#eta;Candidates", 80, -4, 4}, "seed_eta"));
-  C.Add(r.Histo1D({"seed_eta_nan", "Seed #eta (NaN);#eta;Candidates", 80, -4, 4}, "seed_eta_nan"));
-  C.Add(r.Histo2D({"nan_vs_seedgf", "NaN vs Seed GF;Seed GF;NaN", 55, -0.05, 1.05, 3, -1.5, 1.5}, "seed_gf", "has_nan"), "colz");
-  C.Add(r.Histo2D({"nan_vs_seedeta", "NaN vs Seed #eta;Seed #eta;NaN", 80, -4, 4, 3, -1.5, 1.5}, "seed_eta", "has_nan"), "colz");
-  C.Add(r.Histo2D({"gf_vs_eta", "Seed GF vs #eta;#eta;GF", 80, -4, 4, 55, -0.05, 1.05}, "seed_eta", "seed_gf"), "colz");
+  if (truth) {
+    C.Add(r.Histo1D({"seed_gf_all", "Seed GF (All);GF;Candidates", 55, -0.05, 1.05}, "seed_gf"));
+    C.Add(r.Histo1D({"seed_gf_nan", "Seed GF (NaN);GF;Candidates", 55, -0.05, 1.05}, "seed_gf_nan"));
+  }
+  if (seeds) {
+    C.Add(r.Histo1D({"seed_eta_all", "Seed #eta (All);#eta;Candidates", 80, -4, 4}, "seed_eta"));
+    C.Add(r.Histo1D({"seed_eta_nan", "Seed #eta (NaN);#eta;Candidates", 80, -4, 4}, "seed_eta_nan"));
+  }
+  if (truth)
+    C.Add(r.Histo2D({"nan_vs_seedgf", "NaN vs Seed GF;Seed GF;NaN", 55, -0.05, 1.05, 3, -1.5, 1.5}, "seed_gf", "has_nan"), "colz");
+  if (seeds)
+    C.Add(r.Histo2D({"nan_vs_seedeta", "NaN vs Seed #eta;Seed #eta;NaN", 80, -4, 4, 3, -1.5, 1.5}, "seed_eta", "has_nan"), "colz");
+  if (both)
+    C.Add(r.Histo2D({"gf_vs_eta", "Seed GF vs #eta;#eta;GF", 80, -4, 4, 55, -0.05, 1.05}, "seed_eta", "seed_gf"), "colz");
 
   // Where the probe landed -- layer and position of the stage-2 root state.
   C.Add(r.Histo1D({"s2_layer", "Root state layer;layer;Candidates", 60, -0.5, 59.5}, "s2_layer_v"));
@@ -823,17 +899,29 @@ void AnRun::Run_Stage2_RootState_QualityCheck() {
   // Print sample NaN cases
   an_printf("\n=== Sample NaN Cases (first 20) ===\n");
   std::atomic<int> nan_counter{0};
-  r.Foreach([&](int evtID, const ROOT::RVec<int>& meta_id, const ROOT::RVec<int>& has_nan,
-                const ROOT::RVec<float>& seed_gf, const ROOT::RVec<float>& seed_eta) {
-    for (size_t i = 0; i < meta_id.size(); ++i) {
-      if (nan_counter >= 20) return;
-      if (has_nan[i] == 1) {
-        an_printf("Event %d: meta=%d seed_gf=%.3f seed_eta=%.3f\n",
-               evtID, meta_id[i], seed_gf[i], seed_eta[i]);
-        ++nan_counter;
+  if (both) {
+    r.Foreach([&](int evtID, const ROOT::RVec<int>& meta_id, const ROOT::RVec<int>& has_nan,
+                  const ROOT::RVec<float>& seed_gf, const ROOT::RVec<float>& seed_eta) {
+      for (size_t i = 0; i < meta_id.size(); ++i) {
+        if (nan_counter >= 20) return;
+        if (has_nan[i] == 1) {
+          an_printf("Event %d: meta=%d seed_gf=%.3f seed_eta=%.3f\n",
+                 evtID, meta_id[i], seed_gf[i], seed_eta[i]);
+          ++nan_counter;
+        }
       }
-    }
-  }, {"evtID", "meta_id", "has_nan", "seed_gf", "seed_eta"});
+    }, {"evtID", "meta_id", "has_nan", "seed_gf", "seed_eta"});
+  } else {
+    r.Foreach([&](int evtID, const ROOT::RVec<int>& meta_id, const ROOT::RVec<int>& has_nan) {
+      for (size_t i = 0; i < meta_id.size(); ++i) {
+        if (nan_counter >= 20) return;
+        if (has_nan[i] == 1) {
+          an_printf("Event %d: meta=%d\n", evtID, meta_id[i]);
+          ++nan_counter;
+        }
+      }
+    }, {"evtID", "meta_id", "has_nan"});
+  }
   an_printf("===============================\n\n");
 }
 
@@ -929,6 +1017,11 @@ void AnRun::Run_Stage2_RootState_Covariance_Check() {
 
   CanvasGroup* canvases[6] = {&C00, &C11, &C22, &C33, &C44, &C55};
 
+  // The covariances come off the trace records; the seed's good-hit fraction is
+  // sim truth, its eta and pT come off trSeeds_.
+  const bool truth = Need(AC_Truth, "Run_Stage2_RootState_Covariance_Check h_log10_cov_*_vs_gf");
+  const bool seeds = Need(AC_Seeds, "Run_Stage2_RootState_Covariance_Check h_log10_cov_*_vs_eta, h_log10_cov_*_vs_pt");
+
   for (int i = 0; i < 6; ++i) {
     auto& C = *canvases[i];
 
@@ -936,13 +1029,16 @@ void AnRun::Run_Stage2_RootState_Covariance_Check() {
     C.Add(r.Histo1D({Form("h_%s_all", cov_names[i]), Form("%s (All);%s;Candidates", cov_titles[i], cov_units[i]), 110, -11, 0}, cov_names[i]));
 
     // Vs seed quality
-    C.Add(r.Histo2D({Form("h_%s_vs_gf", cov_names[i]), Form("%s vs Seed GF;GF;%s", cov_titles[i], cov_units[i]), 55, -0.05, 1.05, 110, -11, 0}, "seed_gf", cov_names[i]), "colz");
+    if (truth)
+      C.Add(r.Histo2D({Form("h_%s_vs_gf", cov_names[i]), Form("%s vs Seed GF;GF;%s", cov_titles[i], cov_units[i]), 55, -0.05, 1.05, 110, -11, 0}, "seed_gf", cov_names[i]), "colz");
 
     // Vs seed eta
-    C.Add(r.Histo2D({Form("h_%s_vs_eta", cov_names[i]), Form("%s vs Seed #eta;#eta;%s", cov_titles[i], cov_units[i]), 80, -4, 4, 110, -11, 0}, "seed_eta", cov_names[i]), "colz");
+    if (seeds)
+      C.Add(r.Histo2D({Form("h_%s_vs_eta", cov_names[i]), Form("%s vs Seed #eta;#eta;%s", cov_titles[i], cov_units[i]), 80, -4, 4, 110, -11, 0}, "seed_eta", cov_names[i]), "colz");
 
     // Vs seed pT
-    C.Add(r.Histo2D({Form("h_%s_vs_pt", cov_names[i]), Form("%s vs Seed p_{T};p_{T} (GeV);%s", cov_titles[i], cov_units[i]), 100, 0, 20, 110, -11, 0}, "seed_pt", cov_names[i]), "colz");
+    if (seeds)
+      C.Add(r.Histo2D({Form("h_%s_vs_pt", cov_names[i]), Form("%s vs Seed p_{T};p_{T} (GeV);%s", cov_titles[i], cov_units[i]), 100, 0, 20, 110, -11, 0}, "seed_pt", cov_names[i]), "colz");
   }
 
   // Summary statistics

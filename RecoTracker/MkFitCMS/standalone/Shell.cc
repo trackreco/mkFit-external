@@ -252,12 +252,15 @@ namespace mkfit {
 
       // Seed cleaning not done on all iterations.
       do_seed_clean = m_clean_seeds && itconf.m_seed_cleaner;
+      const bool preset_cleaned = seed_select == SS_PreSet && m_preset_seeds_cleaned;
+      if (preset_cleaned)
+        do_seed_clean = false;
 
       if (do_seed_clean) {
         itconf.m_seed_cleaner(seeds, itconf, eoh.refBeamSpot());
         printf("Shell::ProcessEvent post seed-cleaning: %d seeds\n", (int) ctx.seeds.size());
       } else {
-        printf("Shell::ProcessEvent no seed-cleaning\n");
+        printf("Shell::ProcessEvent no seed-cleaning%s\n", preset_cleaned ? " (preset seeds, already cleaned)" : "");
       }
 
       // Check nans in seeds -- this should not be needed when Slava fixes
@@ -298,7 +301,7 @@ namespace mkfit {
         return;
       }
 
-      builder.find_tracks_load_seeds(rec.seeds, do_seed_clean);
+      builder.find_tracks_load_seeds(rec.seeds, do_seed_clean || preset_cleaned);
 
       // enable through --build-mimi-v2p2
       if (Config::mimiUseV2p2) {

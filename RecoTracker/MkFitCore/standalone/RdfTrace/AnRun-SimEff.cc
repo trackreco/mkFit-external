@@ -68,6 +68,9 @@ namespace {
 }
 
 void AnRun::RunSimTrackEfficiency() {
+  // Sim tracks, the reco-sim association over the hits, the seeds' sim labels: all of it is truth.
+  if ( ! Need(AC_Truth, "RunSimTrackEfficiency (canvas simeff)")) return;
+
   auto r = (*m_rdf_event)
     .Define("sim_eta",    EV_MAP(simTracks_, momEta()))
     .Define("sim_pt",     EV_MAP(simTracks_, pT()))
