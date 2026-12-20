@@ -8,11 +8,10 @@
 // MkFitJuiceTruthTP it needs no simulation.
 //
 // - Hits: every hit of the two MkFitHitWrappers that has a layer, the Hit as mkFit has it (position, covariance,
-//   detIDinLayer, charge per cm, spans) and its module's DetId. A hit's index is the one the records use, the index
-//   of its cluster in the cluster collection (convertHits.h); the module checks that for every hit
-//   (cluster_idx_mismatch below). The charge goes in twice: as Hit::stripChargePerCM() (charge_pcm, the strip decoding)
-//   and as the packed 8-bit slot it decodes (charge_raw), which for a pixel hit is the cluster charge per cm in units
-//   of Hit::kPixelChargeUnit (Hit::setupAsPixel()).
+//   detIDinLayer, the packed charge Hit::chargeSlot(), spans) and its module's DetId, per layer in increasing order of
+//   CMSSW's index, the index of its cluster in the cluster collection (convertHits.h); the module checks that for
+//   every hit (cluster_idx_mismatch below). The writer numbers the hits by their position in that order. For a pixel
+//   hit the charge slot is the cluster charge per cm in units of Hit::kPixelChargeUnit (Hit::setupAsPixel()).
 // - The beam spot, as MkFitEventOfHitsProducer set it into the EventOfHits (mkfit::BeamSpot), and where it came
 //   from: the beamSpot parameter of the module that made the EventOfHits product, read from that module's parameter
 //   set through the product's provenance (bs_label). When the module is given a beamSpot itself (the configs take it
@@ -46,8 +45,8 @@
 // and one more:
 //   MKFITINPUTSBS <run>:<lumi>:<event> <module> eoh=<eoh_label> eoh_type=<the producer's module type>
 //     bs_label=<bs_label> bsp_label=<bsp_label> bs_parent=<1|0|-1> bsp=<x0>,<y0>,<z0>,<sigmaZ>,<width x>,<width y>,
-//     <dxdz>,<dydz> bsp_type=<type> pix_hits=<pixel hits> pix_charge_known=<charge_raw not 255>
-//     pix_charge_max=<charge_raw 254> pix_charge_zero=<charge_raw 0>
+//     <dxdz>,<dydz> bsp_type=<type> pix_hits=<pixel hits> pix_charge_known=<charge_slot not 255>
+//     pix_charge_max=<charge_slot 254> pix_charge_zero=<charge_slot 0>
 // and, with outputTracks or settings, one more:
 //   MKFITINPUTSOUT <run>:<lumi>:<event> <module> output_tracks=<tracks written> settings=<0|1, settings given>
 //     building_routine=<r> seed_cleaning=<1|0|-1> remove_duplicates=<1|0|-1> backward_fit_in_cmssw=<1|0|-1>
@@ -274,7 +273,6 @@ namespace juice {
           continue;
         ++nHits;
         auto& L = T.layers.at(ilay);
-        L.n_hits = std::max(L.n_hits, i + 1);
         const TrackingRecHit* rh = clusterIndex.hits()[i];
         if (static_cast<const BaseTrackerRecHit*>(rh)->firstClusterRef().index() != (unsigned int)i)
           ++nClusterMismatch;
@@ -287,14 +285,10 @@ namespace juice {
         L.err.push_back({{e[0], e[1], e[2], e[3], e[4], e[5]}});
         L.detid.push_back(rh->geographicalId().rawId());
         L.det_in_layer.push_back(h.detIDinLayer());
-        L.charge_pcm.push_back(h.stripChargePerCM());
+        const unsigned int slot = h.chargeSlot();
+        L.charge_slot.push_back(slot);
         L.span_rows.push_back(h.spanRows());
         L.span_cols.push_back(h.spanCols());
-        // The packed slot back from Hit::stripChargePerCM(), which is 0 for slot 0 and
-        // ((slot - 1) << 3) + kStripMinChargePerCM otherwise; Hit has no accessor for the slot itself.
-        const unsigned int cpcm = h.stripChargePerCM();
-        const unsigned int slot = cpcm == 0 ? 0 : ((cpcm - mkfit::Hit::stripMinChargePerCM()) >> 3) + 1;
-        L.charge_raw.push_back(slot);
         if (pixel) {
           ++nPix;
           nPixChargeKnown += slot != (unsigned int)mkfit::Hit::kPixelChargeUnknown;
@@ -307,6 +301,8 @@ namespace juice {
     doHits(stripHits, iEvent.get(stripClusterIndexToken_), iEvent.get(stripLayerToken_), false);
     T.n_hits_pixel = pixelHits.hits().size();
     T.n_hits_outer = stripHits.hits().size();
+    for (int l = 0; l < nLayers; ++l)
+      T.layers[l].source_hits = trackerInfo[l].is_pixel() ? &pixelHits.hits() : &stripHits.hits();
 
     // The EventOfHits must hold these hits: per layer the same count, and its hit vector the wrapper's.
     int nLayersWithHits = 0, nEohMismatch = 0;

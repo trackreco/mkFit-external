@@ -697,17 +697,6 @@ namespace juice {
       for (int l = 0; l < (int)t.layers.size(); ++l)
         t.layers[l].layer = t.simHitStates[l].layer = l;
     }
-    // n_hits over every registered hit, as the other sources count it.
-    for (const auto* lo : {&pixelLayer, &stripLayer})
-      for (int i = 0; i < (int)lo->size(); ++i)
-        if ((*lo)[i] >= 0)
-          for (int s = 0; s < nSrc; ++s) {
-            auto& L = T[s].layers.at((*lo)[i]);
-            L.n_hits = std::max(L.n_hits, i + 1);
-            auto& S = T[s].simHitStates.at((*lo)[i]);
-            S.n_hits = std::max(S.n_hits, i + 1);
-          }
-
     // The sim tracks' states (shared), then each source's hits.
     std::vector<mkfit::Track> simTrackBase;
     simTrackBase.reserve(nSims);

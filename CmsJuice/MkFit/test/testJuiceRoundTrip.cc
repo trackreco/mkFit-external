@@ -1,10 +1,12 @@
 // testJuiceMkFitRoundTrip [file]
 //
-// Writes synthetic trace stores with JuiceWriter (three events, one of them twice, one empty), in the caller
-// (into <file stem>-sync.root) and with writer threads (into file), reads each file back with readTraceFile() and
-// compares each event's digest from the file and from the writer's report with the digest of the store in memory.
-// Every field of every record type gets a value that differs between records, so a field the I/O dropped or mangled
-// changes a hash. Exit 0 when all digests and keys agree.
+// Writes synthetic trace stores with JuiceWriter (three events, one of them twice, one empty), with each event's
+// inputs, in the caller (into <file stem>-sync.root) and with writer threads (into file), reads each file back with
+// readTraceFile() and compares each event's digest from the file and from the writer's report with the digest of the
+// store in memory with its hit indices mapped as the inputs' Hits rows give them. Every field of every record type
+// gets a value that differs between records, so a field the I/O dropped or mangled changes a hash. Also checks the
+// hit indices of Tracks, the Format entry, and that a trace without its event's inputs and inputs without a hit of
+// the trace are refused. Exit 0 when all of it holds.
 
 #include "CmsJuice/Trace/interface/TraceDigest.h"
 #include "CmsJuice/MkFit/interface/TraceFileDigest.h"
@@ -12,7 +14,13 @@
 #include "RecoTracker/MkFitCore/interface/Track.h"
 #include "RecoTracker/MkFitCore/interface/Trace.h"
 
+#include "ROOT/RNTupleReader.hxx"
+
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -131,11 +139,6 @@ namespace {
       s.trace_bkfitupdate(std::move(bu));
     }
   }
-}  // namespace
-
-int main(int argc, char* argv[]) {
-  const std::string file = argc > 1 ? argv[1] : "testJuiceMkFitRoundTrip.root";
-  using namespace juice;
 
   struct Ev {
     unsigned run, lumi;
@@ -143,18 +146,107 @@ int main(int argc, char* argv[]) {
     std::string module;
     int n;
   };
+
+  // The tracks of an event: three, each with a hit, a hole and a fit outlier.
+  std::vector<mkfit::Track> makeTracks(int n) {
+    std::vector<mkfit::Track> tracks(3);
+    for (int t = 0; t < 3; ++t) {
+      tracks[t].setLabel(2 * (100 * n + 2 * t + 1));
+      tracks[t].addHitIdx(7 + 3 * t + n, 1, 0.f);
+      tracks[t].addHitIdx(mkfit::Hit::kHitMissIdx, 2, 0.f);
+      tracks[t].addHitIdx(mkfit::Hit::fitOutlierIdx(11 + 5 * t + n), 3, 0.f);
+    }
+    return tracks;
+  }
+
+  // The inputs of an event, with a Hits row for each of 50 layers: the indices the records and the tracks name, and
+  // each one plus one, so that a hit's position in its row differs from its index.
+  juice::JuiceInputTables makeInputs(const Ev& e, const mkfit::TraceStore& s, const std::vector<mkfit::Track>& tracks) {
+    std::vector<std::set<int>> idx(50);
+    auto add = [&](int layer, int i) {
+      idx.at(layer).insert(i);
+      idx.at(layer).insert(i + 1);
+    };
+    for (const TrHitMatch& r : s.trHitMatches_)
+      add(r.layer, r.hit);
+    for (const TrBkFitUpdate& r : s.trBkFitUpdates_)
+      add(r.layer, r.hit);
+    for (const mkfit::Track& t : tracks)
+      for (int h = 0; h < t.nTotalHits(); ++h) {
+        const mkfit::HitOnTrack hot = t.getHitOnTrack(h);
+        if (hot.index >= 0)
+          add(hot.layer, hot.index);
+        else if (mkfit::Hit::isFitOutlierIdx(hot.index))
+          add(hot.layer, mkfit::Hit::hitIdxOfFitOutlier(hot.index));
+      }
+    juice::JuiceInputTables T;
+    T.run = e.run;
+    T.lumi = e.lumi;
+    T.event = e.event;
+    T.module = e.module;
+    for (int l = 0; l < 50; ++l) {
+      auto& L = T.layers.emplace_back();
+      L.layer = l;
+      for (int i : idx[l]) {
+        L.idx.push_back(i);
+        L.x.push_back(f(i, l));
+        L.y.push_back(f(i, l + 1));
+        L.z.push_back(f(i, l + 2));
+        L.err.push_back({{f(i, 3), 0.f, f(i, 4), 0.f, 0.f, f(i, 5)}});
+        L.detid.push_back(1000 * l + i);
+        L.det_in_layer.push_back(i % 100);
+        L.charge_slot.push_back(i % 256);
+        L.span_rows.push_back(1 + i % 3);
+        L.span_cols.push_back(1 + i % 2);
+      }
+    }
+    return T;
+  }
+
+  // A hit's index in the file: its position among the row's indices.
+  int position(const juice::JuiceInputTables& T, int layer, int i) {
+    const auto& v = T.layers.at(layer).idx;
+    return std::lower_bound(v.begin(), v.end(), i) - v.begin();
+  }
+
+  // The store and the tracks as the file must have them: every hit index mapped.
+  void mapExpected(const juice::JuiceInputTables& T, mkfit::TraceStore& s, std::vector<mkfit::Track>& tracks) {
+    for (TrHitMatch& r : s.trHitMatches_)
+      r.hit = position(T, r.layer, r.hit);
+    for (TrBkFitUpdate& r : s.trBkFitUpdates_)
+      r.hit = position(T, r.layer, r.hit);
+    for (mkfit::Track& t : tracks)
+      for (int h = 0; h < t.nTotalHits(); ++h) {
+        const mkfit::HitOnTrack hot = t.getHitOnTrack(h);
+        int i = hot.index;
+        if (i >= 0)
+          i = position(T, hot.layer, i);
+        else if (mkfit::Hit::isFitOutlierIdx(i))
+          i = mkfit::Hit::fitOutlierIdx(position(T, hot.layer, mkfit::Hit::hitIdxOfFitOutlier(i)));
+        t.setHitIdxAtPos(h, mkfit::HitOnTrack(i, hot.layer));
+      }
+  }
+}  // namespace
+
+int main(int argc, char* argv[]) {
+  const std::string file = argc > 1 ? argv[1] : "testJuiceMkFitRoundTrip.root";
+  using namespace juice;
+
   const std::vector<Ev> evs = {{1, 3, 201, "initialStepTrackCandidatesMkFit", 50},
                                {1, 3, 202, "initialStepTrackCandidatesMkFit", 0},
                                {1, 3, 201, "initialStepTrackCandidatesMkFit", 50},
                                {1, 3, 201, "hltInitialStepTrackCandidatesMkFit", 7}};
 
-  // The same events written in the caller (threads 0) and by writer threads, which take the store's records. One
-  // store is reused for every event, as MkFitProducer reuses its stream's store.
+  // The same events written in the caller (threads 0) and by writer threads; both take the store's records. In the
+  // caller the inputs come first, so the trace is mapped and written in write(). With threads the trace comes first,
+  // as in cmsRun, and waits for the inputs. One store is reused for every event, as MkFitProducer reuses its stream's
+  // store.
   int bad = 0;
   for (int threads : {0, 4}) {
     const std::string fname = threads ? file : file.substr(0, file.rfind(".root")) + "-sync.root";
     std::printf("== %s, %d writer threads\n", fname.c_str(), threads);
     std::vector<std::string> memLines, doneLines;
+    std::vector<std::vector<int>> expectedTrackHits;  // per row of Tracks, its hit_idx
     {
       JuiceWriter::Options opt;
       opt.threads = threads;
@@ -166,9 +258,16 @@ int main(int argc, char* argv[]) {
       for (const auto& e : evs) {
         s.clear_trace();
         fill(s, e.n, e.n);
-        std::vector<mkfit::Track> tracks(3);
-        for (int t = 0; t < 3; ++t)
-          tracks[t].setLabel(2 * (100 * e.n + 2 * t + 1));
+        std::vector<mkfit::Track> tracks = makeTracks(e.n);
+        const JuiceInputTables T = makeInputs(e, s, tracks);
+        mkfit::TraceStore expected = s;
+        std::vector<mkfit::Track> expectedTracks = tracks;
+        mapExpected(T, expected, expectedTracks);
+        for (const mkfit::Track& t : expectedTracks) {
+          auto& v = expectedTrackHits.emplace_back();
+          for (int h = 0; h < t.nTotalHits(); ++h)
+            v.push_back(t.getHitIdx(h));
+        }
         mkfit::TraceEventInfo info;
         info.run = e.run;
         info.lumi = e.lumi;
@@ -176,16 +275,53 @@ int main(int argc, char* argv[]) {
         info.module = e.module;
         info.n_seeds_in = e.n + 1;
         info.out_tracks = &tracks;
-        const auto mem = mkfit::trace_digest::digest_store(s);
+        if (!threads)
+          w.writeInputs(T);
         const int pass = w.write(s, info);
-        for (auto const& d : mem)
+        if (threads)
+          w.writeInputs(T);
+        w.endEvent(e.run, e.lumi, e.event);
+        for (auto const& d : mkfit::trace_digest::digest_store(expected))
           memLines.push_back(digestLine(e.run, e.lumi, e.event, e.module, pass, d));
         const std::size_t left = s.trCandMetas_.size() + s.trCandStates_.size() + s.trBkFitUpdates_.size();
-        if (threads && left) {
-          std::printf("DIFF the writer threads left %zu records in the store\n", left);
+        if (left) {
+          std::printf("DIFF write() left %zu records in the store\n", left);
           ++bad;
         }
       }
+
+      // Refused: a trace whose event gets no inputs, and inputs without a hit the waiting trace names.
+      const Ev e{1, 3, 299, "initialStepTrackCandidatesMkFit", 5};
+      mkfit::TraceEventInfo info;
+      info.run = e.run;
+      info.lumi = e.lumi;
+      info.event = e.event;
+      info.module = e.module;
+      s.clear_trace();
+      fill(s, e.n, e.n);
+      w.write(s, info);
+      try {
+        w.endEvent(e.run, e.lumi, e.event);
+        std::printf("DIFF endEvent() did not throw for a trace without inputs\n");
+        ++bad;
+      } catch (const std::runtime_error& x) {
+        std::printf("refused, as expected: %s\n", x.what());
+      }
+      s.clear_trace();
+      fill(s, e.n, e.n);
+      JuiceInputTables T = makeInputs(e, s, {});
+      const int emptied = s.trHitMatches_.front().layer;
+      T.layers.at(emptied) = JuiceInputTables::LayerHits();
+      T.layers.at(emptied).layer = emptied;
+      w.write(s, info);
+      try {
+        w.writeInputs(T);
+        std::printf("DIFF writeInputs() did not throw for a hit missing from Hits\n");
+        ++bad;
+      } catch (const std::runtime_error& x) {
+        std::printf("refused, as expected: %s\n", x.what());
+      }
+      w.endEvent(e.run, e.lumi, e.event);
       w.close();
     }
 
@@ -216,6 +352,33 @@ int main(int argc, char* argv[]) {
       std::printf("%s %s\n", eq ? "same" : "DIFF", memLines[i].c_str());
       if (!eq)
         std::printf("     file: %s\n     done: %s\n", fileLines[i].c_str(), doneLines[i].c_str());
+    }
+
+    // The tracks' hit indices, and the Format entry.
+    {
+      auto reader = ROOT::RNTupleReader::Open("Tracks", fname);
+      auto vHits = reader->GetView<std::vector<std::int32_t>>("hit_idx");
+      std::size_t nEq = 0;
+      for (auto i : reader->GetEntryRange())
+        nEq +=
+            i < expectedTrackHits.size() && std::vector<int>(vHits(i).begin(), vHits(i).end()) == expectedTrackHits[i];
+      const bool eq = nEq == expectedTrackHits.size() && reader->GetNEntries() == expectedTrackHits.size();
+      bad += !eq;
+      std::printf(
+          "%s Tracks hit_idx: %zu of %zu rows as mapped\n", eq ? "same" : "DIFF", nEq, expectedTrackHits.size());
+    }
+    {
+      auto reader = ROOT::RNTupleReader::Open(JuiceWriter::kFormatName, fname);
+      auto vVersion = reader->GetView<std::int32_t>("version");
+      auto vHitIndex = reader->GetView<std::string>("hit_index");
+      const bool eq = reader->GetNEntries() == 1 && vVersion(0) == JuiceWriter::kFormatVersion &&
+                      vHitIndex(0) == JuiceWriter::kHitIndex;
+      bad += !eq;
+      std::printf("%s Format: %llu entries, version %d, hit_index %s\n",
+                  eq ? "same" : "DIFF",
+                  (unsigned long long)reader->GetNEntries(),
+                  reader->GetNEntries() ? vVersion(0) : -1,
+                  reader->GetNEntries() ? vHitIndex(0).c_str() : "-");
     }
   }
   std::printf("%s: %d mismatches\n", bad ? "FAILED" : "PASSED", bad);

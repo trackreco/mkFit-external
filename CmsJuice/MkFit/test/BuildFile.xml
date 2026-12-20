@@ -1,4 +1,5 @@
 <bin file="testJuiceRoundTrip.cc" name="testJuiceMkFitRoundTrip">
   <use name="CmsJuice/MkFit"/>
   <use name="RecoTracker/MkFitCore"/>
+  <use name="rootntuple"/>
 </bin>

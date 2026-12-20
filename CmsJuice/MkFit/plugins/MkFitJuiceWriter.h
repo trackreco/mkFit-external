@@ -23,6 +23,14 @@
 // sink_ms: the time the producer spent in the sink; write_ms: the time spent writing the event, summed over the
 // RNTuples; done_ms: from the sink's call until the event was written.
 //
+// The writer numbers each event's hits by their position in its Hits (JuiceWriter.h, "Hit indices"), so a table of an
+// event that comes before MkFitJuiceInputs gives the event's inputs waits in the writer until then. After each event
+// the service ends it in the writer (JuiceWriter::endEvent()), which throws when a table of the event is still
+// waiting. With the inputs
+// it prints, per table of tracks written in that call, the hash of the positions of the tracks' hits through CMSSW's
+// indices (JuiceWriter::HitPositions), which a reader computes again through the file's indices:
+//   MKFITJUICE hitpos <run>:<lumi>:<event> <module> <table> pass=<p> tracks=<n> hits=<n> hash=<hash>
+//
 // Modules in this plugin library reach the service as edm::Service<juice::MkFitJuiceWriter>: MkFitJuiceTruthTP
 // gives it the truth of each traced event (writeTruth()), MkFitJuiceInputs mkFit's inputs of it (writeInputs():
 // the hits, the beam spot, the dead bins, the geometry), and MkFitJuiceHitOrigin the origin of each hit's charge
@@ -31,6 +39,7 @@
 #include "FWCore/ParameterSet/interface/ConfigurationDescriptions.h"
 #include "FWCore/ParameterSet/interface/ParameterSet.h"
 #include "FWCore/ServiceRegistry/interface/ActivityRegistry.h"
+#include "FWCore/ServiceRegistry/interface/StreamContext.h"
 
 #include "CmsJuice/MkFit/interface/JuiceWriter.h"
 
@@ -61,6 +70,7 @@ namespace juice {
 
   private:
     void eventDone(const mkfit::TraceStore& records, const JuiceWriter::EventDone& done);
+    void postEvent(edm::StreamContext const& sc);
     void finish();
 
     const std::string fileName_;

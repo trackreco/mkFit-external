@@ -15,7 +15,8 @@ mkFitProducer    the MkFitProducer whose event the modules record; default hltIn
 inputs           MkFitJuiceInputs: the producer's hits (from its own parameters), the beam spot of its EventOfHits'
                  producer (inputBeamSpot), its seeds before cleaning as InputSeeds (inputSeeds), its output tracks
                  after its duplicate cleaner as OutputTracks, its settings and its iteration JSON's md5 as
-                 ModuleConfig, the dead bins and the geometry, stamped geometryVersion
+                 ModuleConfig, the dead bins and the geometry, stamped geometryVersion. The writer numbers each
+                 event's hits by their position in Hits, so the truth, the hit origin and the trace need the inputs
 truth            the truth sources, any of
                    'tp'      MkFitJuiceTruthTP: TrackingParticles (in time) and the cluster association, with the
                              tracking ntuple's truth modules

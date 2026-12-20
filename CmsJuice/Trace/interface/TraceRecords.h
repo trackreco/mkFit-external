@@ -53,8 +53,11 @@ struct TrCandMeta {
   int fwd_rank_max = 0;
   int fwd_rank_max_layer = -1;
   int fwd_rank_over_layer = -1;
-  int fwd_stop_reason = 0;               // its TrackCand::StopReason_e, 0 = not stopped
-  unsigned long long fwd_hits_hash = 0;  // hits_hash() (src/TraceFill.h) of its hits
+  int fwd_stop_reason = 0;  // its TrackCand::StopReason_e, 0 = not stopped
+  // hits_hash() (src/TraceFill.h) of its hits, by the hit indices of the run that traced it, CMSSW's in cmsRun. An
+  // event file's Hits.idx gives each file index's CMSSW index: to compare the field with a standalone run on the
+  // same file event, hash that run's candidate hits through Hits.idx.
+  unsigned long long fwd_hits_hash = 0;
 };
 
 struct TrCandStage {

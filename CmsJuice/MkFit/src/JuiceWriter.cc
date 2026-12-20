@@ -77,11 +77,158 @@ namespace juice {
         rows[i].set(i, (*tracks)[i]);
     }
 
+    // (run, lumi, event, module): the key of an event's tables, without the pass.
+    using EventKey = std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string>;
+
+    std::string keyString(const EventKey& k) {
+      return std::to_string(std::get<0>(k)) + ":" + std::to_string(std::get<1>(k)) + ":" +
+             std::to_string(std::get<2>(k)) + " " + std::get<3>(k);
+    }
+
+    // The map of one event's hit indices: per layer, CMSSW's indices of the layer's hits in increasing order (the idx
+    // of its Hits row). A hit's index in the file is its position there.
+    class HitIndexMap {
+    public:
+      HitIndexMap(const JuiceInputTables& in, std::string key) : m_key(std::move(key)) {
+        for (const auto& l : in.layers) {
+          if (l.layer < 0)
+            throw std::runtime_error("JuiceWriter::writeInputs: " + m_key + " has a Hits row with layer " +
+                                     std::to_string(l.layer));
+          if (l.layer >= (int)m_idx.size()) {
+            m_idx.resize(l.layer + 1);
+            m_have.resize(l.layer + 1, false);
+          }
+          if (m_have[l.layer])
+            throw std::runtime_error("JuiceWriter::writeInputs: " + m_key + " has two Hits rows for layer " +
+                                     std::to_string(l.layer));
+          m_have[l.layer] = true;
+          for (std::size_t k = 1; k < l.idx.size(); ++k)
+            if (l.idx[k] <= l.idx[k - 1])
+              throw std::runtime_error("JuiceWriter::writeInputs: the hits of layer " + std::to_string(l.layer) +
+                                       " of " + m_key + " are not in increasing order of idx");
+          m_idx[l.layer] = l.idx;
+        }
+      }
+
+      // The number of the layer's hits.
+      std::int32_t nHits(int layer) const {
+        return layer >= 0 && layer < (int)m_idx.size() ? (std::int32_t)m_idx[layer].size() : 0;
+      }
+
+      // The position of the hit with CMSSW's index idx in the layer; throws when the layer has no such hit.
+      std::int32_t hit(int layer, std::int32_t idx, const char* what) const {
+        if (layer >= 0 && layer < (int)m_idx.size()) {
+          const auto& v = m_idx[layer];
+          auto it = std::lower_bound(v.begin(), v.end(), idx);
+          if (it != v.end() && *it == idx)
+            return (std::int32_t)(it - v.begin());
+        }
+        throw std::runtime_error(std::string("JuiceWriter: ") + what + " of " + m_key + " has the hit " +
+                                 std::to_string(idx) + " on layer " + std::to_string(layer) +
+                                 ", which is not in the event's Hits");
+      }
+
+      // A track's hit index: a hit's index is mapped, a fit outlier's through its hit's index, another negative index
+      // is kept.
+      std::int32_t trackHit(int layer, std::int32_t idx, const char* what) const {
+        if (idx >= 0)
+          return hit(layer, idx, what);
+        if (mkfit::Hit::isFitOutlierIdx(idx))
+          return mkfit::Hit::fitOutlierIdx(hit(layer, mkfit::Hit::hitIdxOfFitOutlier(idx), what));
+        return idx;
+      }
+
+      void apply(std::vector<std::int32_t>& hits, int layer, const char* what) const {
+        for (auto& h : hits)
+          h = hit(layer, h, what);
+      }
+
+      void apply(TrackRow& r, const char* what) const {
+        for (std::size_t h = 0; h < r.hitIdx.size(); ++h)
+          r.hitIdx[h] = trackHit(r.hitLyr[h], r.hitIdx[h], what);
+      }
+
+    private:
+      std::string m_key;
+      std::vector<std::vector<std::int32_t>> m_idx;
+      std::vector<bool> m_have;
+    };
+
+    // Maps the hit indices of the truth tables, but not those of the sim tracks, which are mapped as rows.
+    void mapTruth(JuiceTruthTables& t, const HitIndexMap& m) {
+      for (auto& l : t.layers)
+        m.apply(l.hit, l.layer, "TruthHits");
+      for (auto& sd : t.seeds)
+        for (std::size_t h = 0; h < sd.hit_idx.size(); ++h)
+          sd.hit_idx[h] = m.trackHit(sd.hit_lyr.at(h), sd.hit_idx[h], "TruthSeeds");
+      for (auto& l : t.simHitStates)
+        m.apply(l.hit, l.layer, "SimHitStates");
+    }
+
+    // The CMSSW hit vector of each layer (JuiceInputTables::LayerHits::source_hits), for JuiceWriter::HitPositions;
+    // ok when every Hits row has one.
+    struct HitSource {
+      std::vector<const std::vector<mkfit::Hit>*> byLayer;
+      bool ok = true;
+
+      explicit HitSource(const JuiceInputTables& in) {
+        for (const auto& l : in.layers) {
+          if (l.layer < 0)
+            continue;
+          if (l.layer >= (int)byLayer.size())
+            byLayer.resize(l.layer + 1, nullptr);
+          byLayer[l.layer] = l.source_hits;
+          ok = ok && l.source_hits != nullptr;
+        }
+      }
+    };
+
+    // JuiceWriter::HitPositions of rows that hold CMSSW's indices, through the CMSSW hit vectors.
+    JuiceWriter::HitPositions hitPositions(
+        const char* table, int pass, const std::vector<TrackRow>& rows, const HitSource& src, const std::string& key) {
+      JuiceWriter::HitPositions p;
+      p.table = table;
+      p.pass = pass;
+      p.n_tracks = rows.size();
+      std::uint64_t h = 14695981039346656037ull;
+      auto add = [&h](const void* v, std::size_t n) {
+        const unsigned char* c = static_cast<const unsigned char*>(v);
+        for (std::size_t i = 0; i < n; ++i)
+          h = (h ^ c[i]) * 1099511628211ull;
+      };
+      for (const TrackRow& r : rows) {
+        for (std::size_t k = 0; k < r.hitIdx.size(); ++k) {
+          const std::int32_t layer = r.hitLyr[k];
+          std::int32_t idx = r.hitIdx[k];
+          std::uint8_t outlier = 0;
+          if (mkfit::Hit::isFitOutlierIdx(idx)) {
+            idx = mkfit::Hit::hitIdxOfFitOutlier(idx);
+            outlier = 1;
+          } else if (idx < 0)
+            continue;
+          const std::vector<mkfit::Hit>* v =
+              layer >= 0 && layer < (int)src.byLayer.size() ? src.byLayer[layer] : nullptr;
+          if (v == nullptr || idx >= (int)v->size())
+            throw std::runtime_error(std::string("JuiceWriter: ") + table + " of " + key + " has the hit " +
+                                     std::to_string(idx) + " on layer " + std::to_string(layer) +
+                                     ", which its CMSSW hit vector does not have");
+          const mkfit::Hit& hit = (*v)[idx];
+          const float xyz[3] = {hit.x(), hit.y(), hit.z()};
+          add(&layer, sizeof(layer));
+          add(&outlier, sizeof(outlier));
+          add(xyz, sizeof(xyz));
+          ++p.n_hits;
+        }
+      }
+      p.hash = h;
+      return p;
+    }
+
     // One event as the RNTuples see it: the key, the Events fields, and where its records are.
     struct Batch {
-      // The records, swapped out of the caller's store (threads > 0). Unused when writing in the caller.
+      // The records, swapped out of the caller's store by write().
       mkfit::TraceStore recs;
-      // The records to write: &recs, or the caller's store.
+      // The records to write: &recs.
       const mkfit::TraceStore* src = nullptr;
 
       std::uint32_t run = 0, lumi = 0;
@@ -105,6 +252,8 @@ namespace juice {
       bool writeGeom = false;
       // The hit origin, in writeHitOrigin() only.
       const JuiceHitOriginTables* origin = nullptr;
+      // The event's map of hit indices: the n_hits of the truth and hit-origin RNTuples.
+      const HitIndexMap* hitMap = nullptr;
 
       Clock::time_point tCall;
       double takeMs = 0;
@@ -307,7 +456,7 @@ namespace juice {
         auto model = ROOT::RNTupleModel::Create();
         makeKeyFields(*model);
         model->MakeField<std::int32_t>("layer");
-        model->MakeField<std::int32_t>("n_hits", "1 + the largest index of a hit in the layer");
+        model->MakeField<std::int32_t>("n_hits", "the number of the layer's hits in Hits");
         model->MakeField<std::vector<std::int32_t>>("hit", "indices of the hits that have a sim track");
         model->MakeField<std::vector<std::int32_t>>("sim", "their sim track, an index into SimTracks");
         open(std::move(model), name.c_str(), dir, o);
@@ -316,14 +465,17 @@ namespace juice {
     private:
       void fillRows(const Batch& b, std::mutex& fileMutex) override {
         bindKey(*m_entry, b);
+        m_entry->BindRawPtr("n_hits", &m_nHits);
         for (const auto& l : b.truth->layers) {
+          m_nHits = b.hitMap->nHits(l.layer);
           m_entry->BindRawPtr("layer", &l.layer);
-          m_entry->BindRawPtr("n_hits", &l.n_hits);
           m_entry->BindRawPtr("hit", &l.hit);
           m_entry->BindRawPtr("sim", &l.sim);
           fillOne(fileMutex);
         }
       }
+
+      std::int32_t m_nHits = 0;
     };
 
     // TruthSeeds: one entry per input seed of the batch's truth. TruthSeeds_<source> (withHits): also the seed's hits.
@@ -348,7 +500,7 @@ namespace juice {
         model->MakeField<float>("best_frac", "the fraction of the seed's clusters it has");
         if (withHits) {
           model->MakeField<std::vector<std::int32_t>>("hit_lyr", "mkFit's layer of the input seed's hits, in order");
-          model->MakeField<std::vector<std::int32_t>>("hit_idx", "the hits' cluster indices, as the records use them");
+          model->MakeField<std::vector<std::int32_t>>("hit_idx", "the hits' indices, as the records use them");
         }
         open(std::move(model), name.c_str(), dir, o);
       }
@@ -380,7 +532,7 @@ namespace juice {
         auto model = ROOT::RNTupleModel::Create();
         makeKeyFields(*model);
         model->MakeField<std::int32_t>("layer");
-        model->MakeField<std::int32_t>("n_hits", "1 + the largest index of a hit in the layer");
+        model->MakeField<std::int32_t>("n_hits", "the number of the layer's hits in Hits");
         model->MakeField<std::vector<std::int32_t>>("hit", "indices of the hits with a sim hit chosen by the source");
         model->MakeField<std::vector<std::int32_t>>("sh_idx", "the source's index of that sim hit");
         for (const char* n : {"x", "y", "z"})
@@ -399,9 +551,10 @@ namespace juice {
     private:
       void fillRows(const Batch& b, std::mutex& fileMutex) override {
         bindKey(*m_entry, b);
+        m_entry->BindRawPtr("n_hits", &m_nHits);
         for (const auto& l : b.truth->simHitStates) {
+          m_nHits = b.hitMap->nHits(l.layer);
           m_entry->BindRawPtr("layer", &l.layer);
-          m_entry->BindRawPtr("n_hits", &l.n_hits);
           m_entry->BindRawPtr("hit", &l.hit);
           m_entry->BindRawPtr("sh_idx", &l.sh_idx);
           m_entry->BindRawPtr("x", &l.x);
@@ -416,6 +569,8 @@ namespace juice {
           fillOne(fileMutex);
         }
       }
+
+      std::int32_t m_nHits = 0;
     };
 
     // SimTrackMap_<source>: one entry per event of the batch's truth.simTrackMap.
@@ -475,9 +630,11 @@ namespace juice {
         auto model = ROOT::RNTupleModel::Create();
         makeKeyFields(*model);
         model->MakeField<std::int32_t>("layer");
-        model->MakeField<std::int32_t>("n_hits", "1 + the largest index of a hit in the layer");
-        model->MakeField<std::vector<std::int32_t>>(
-            "idx", "the hit's index as the records use it, the cluster's index in its cluster collection");
+        model->MakeField<std::int32_t>("n_hits", "the number of hits in the row");
+        model->MakeField<std::vector<std::int32_t>>("idx",
+                                                    "CMSSW's index of the hit, its cluster's index in its cluster "
+                                                    "collection, increasing; the hit's position in "
+                                                    "the row is its index in the file");
         model->MakeField<std::vector<float>>("x", "Hit::x()");
         model->MakeField<std::vector<float>>("y", "Hit::y()");
         model->MakeField<std::vector<float>>("z", "Hit::z()");
@@ -485,22 +642,22 @@ namespace juice {
             "err", "Hit::errArray(), the symmetric 3x3 covariance: xx, xy, yy, xz, yz, zz");
         model->MakeField<std::vector<std::uint32_t>>("detid", "the CMSSW DetId of the hit's module");
         model->MakeField<std::vector<std::uint16_t>>("det_in_layer", "Hit::detIDinLayer()");
-        model->MakeField<std::vector<std::uint16_t>>("charge_pcm", "Hit::stripChargePerCM()");
+        model->MakeField<std::vector<std::uint8_t>>(
+            "charge_slot",
+            "Hit::chargeSlot(), the packed charge; pixels: charge per cm in units of Hit::kPixelChargeUnit, 254 that "
+            "or more, 255 unknown; outer tracker: what Hit::stripChargePerCM() decodes");
         model->MakeField<std::vector<std::uint8_t>>("span_rows", "Hit::spanRows()");
         model->MakeField<std::vector<std::uint8_t>>("span_cols", "Hit::spanCols()");
-        model->MakeField<std::vector<std::uint8_t>>(
-            "charge_raw",
-            "the packed charge slot charge_pcm decodes; pixels: charge per cm in units of Hit::kPixelChargeUnit, 254 "
-            "that or more, 255 unknown");
         open(std::move(model), "Hits", dir, o);
       }
 
     private:
       void fillRows(const Batch& b, std::mutex& fileMutex) override {
         bindKey(*m_entry, b);
+        m_entry->BindRawPtr("n_hits", &m_nHits);
         for (const auto& l : b.inputs->layers) {
+          m_nHits = l.idx.size();
           m_entry->BindRawPtr("layer", &l.layer);
-          m_entry->BindRawPtr("n_hits", &l.n_hits);
           m_entry->BindRawPtr("idx", &l.idx);
           m_entry->BindRawPtr("x", &l.x);
           m_entry->BindRawPtr("y", &l.y);
@@ -508,13 +665,14 @@ namespace juice {
           m_entry->BindRawPtr("err", &l.err);
           m_entry->BindRawPtr("detid", &l.detid);
           m_entry->BindRawPtr("det_in_layer", &l.det_in_layer);
-          m_entry->BindRawPtr("charge_pcm", &l.charge_pcm);
+          m_entry->BindRawPtr("charge_slot", &l.charge_slot);
           m_entry->BindRawPtr("span_rows", &l.span_rows);
           m_entry->BindRawPtr("span_cols", &l.span_cols);
-          m_entry->BindRawPtr("charge_raw", &l.charge_raw);
           fillOne(fileMutex);
         }
       }
+
+      std::int32_t m_nHits = 0;
     };
 
     // Inputs: one entry per batch with inputs.
@@ -528,9 +686,11 @@ namespace juice {
         makeKeyFields(*model);
         for (const char* n : kBsNames)
           model->MakeField<float>(n, "the beam spot of mkFit's EventOfHits (mkfit::BeamSpot)");
-        model->MakeField<std::int32_t>("n_hits_pixel", "size of the pixel hit vector, the pixel layers' index space");
-        model->MakeField<std::int32_t>("n_hits_outer",
-                                       "size of the outer-tracker hit vector, the outer layers' index space");
+        model->MakeField<std::int32_t>("n_hits_pixel",
+                                       "size of the CMSSW pixel hit vector, the range of CMSSW's pixel hit indices");
+        model->MakeField<std::int32_t>(
+            "n_hits_outer",
+            "size of the CMSSW outer-tracker hit vector, the range of CMSSW's outer-tracker hit indices");
         model->MakeField<std::int32_t>("n_phi_bins", "phi bins of a LayerOfHits");
         model->MakeField<std::vector<std::int32_t>>("dead_layer", "the layer of each dead bin of the EventOfHits");
         model->MakeField<std::vector<std::int32_t>>("dead_q_bin", "its q bin");
@@ -641,7 +801,7 @@ namespace juice {
         auto model = ROOT::RNTupleModel::Create();
         makeKeyFields(*model);
         model->MakeField<std::int32_t>("layer");
-        model->MakeField<std::int32_t>("n_hits", "1 + the largest index of a hit in the layer");
+        model->MakeField<std::int32_t>("n_hits", "the number of the layer's hits in Hits");
         model->MakeField<std::vector<std::int32_t>>("hit", "indices of the hits with simulated charge");
         model->MakeField<std::vector<std::int32_t>>(
             "sim", "the sim track (index into SimTracks) of the signal SimTrack with most of the charge, -1 none");
@@ -670,9 +830,10 @@ namespace juice {
     private:
       void fillRows(const Batch& b, std::mutex& fileMutex) override {
         bindKey(*m_entry, b);
+        m_entry->BindRawPtr("n_hits", &m_nHits);
         for (const auto& l : b.origin->layers) {
+          m_nHits = b.hitMap->nHits(l.layer);
           m_entry->BindRawPtr("layer", &l.layer);
-          m_entry->BindRawPtr("n_hits", &l.n_hits);
           m_entry->BindRawPtr("hit", &l.hit);
           m_entry->BindRawPtr("sim", &l.sim);
           m_entry->BindRawPtr("f_own", &l.f_own);
@@ -692,6 +853,31 @@ namespace juice {
           fillOne(fileMutex);
         }
       }
+
+      std::int32_t m_nHits = 0;
+    };
+
+    // Format: one entry, written when the file is created, without the key fields.
+    class FormatTuple : public Tuple {
+    public:
+      FormatTuple(TDirectory& dir, const JuiceWriter::Options& o, std::mutex& fileMutex) {
+        auto model = ROOT::RNTupleModel::Create();
+        model->MakeField<std::int32_t>("version", "the version of the file's layout, JuiceWriter::kFormatVersion");
+        model->MakeField<std::string>(
+            "hit_index",
+            "what a hit index in the file is, JuiceWriter::kHitIndex: the hit's position in the Hits row of its layer, "
+            "event and module");
+        open(std::move(model), JuiceWriter::kFormatName, dir, o);
+        m_entry->BindRawPtr("version", &m_version);
+        m_entry->BindRawPtr("hit_index", &m_hitIndex);
+        fillOne(fileMutex);
+      }
+
+    private:
+      void fillRows(const Batch&, std::mutex&) override {}
+
+      std::int32_t m_version = JuiceWriter::kFormatVersion;
+      std::string m_hitIndex = JuiceWriter::kHitIndex;
     };
 
   }  // namespace
@@ -705,35 +891,60 @@ namespace juice {
     std::vector<std::unique_ptr<Tuple>> tuples;
     // The same in the file's order: created and committed in it.
     std::vector<Tuple*> fileOrder;
-    // The truth RNTuples, filled by writeTruth() in its caller, one call at a time (truthMutex).
+    std::unique_ptr<Tuple> formatTuple;
+    // The truth RNTuples, filled under truthMutex, one event at a time.
     std::vector<std::unique_ptr<Tuple>> truthTuples;
     std::mutex truthMutex;
-    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string>, int> truthPasses;
+    // The truth's passes, per source ("" for "tp") and event; also guarded by truthMutex.
+    std::map<std::pair<std::string, EventKey>, int> truthPasses;
     // The RNTuples of the named truth sources (not "tp"), created with a source's first event; also guarded by
     // truthMutex.
     struct SourceTuples {
       std::vector<std::unique_ptr<Tuple>> tuples;
-      std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string>, int> passes;
       bool hasMap = false;  // SimTrackMap_<source> is among the tuples
     };
     std::map<std::string, SourceTuples> sources;
     // The input RNTuples, filled by writeInputs() in its caller, one call at a time (inputMutex).
     std::vector<std::unique_ptr<Tuple>> inputTuples;
     std::mutex inputMutex;
-    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string>, int> inputPasses;
+    std::map<EventKey, int> inputPasses;
     std::set<std::string> geomMd5s;       // the geometries in Geometry
     std::set<std::string> configModules;  // the module labels in ModuleConfig
-    // The hit-origin RNTuple, filled by writeHitOrigin() in its caller, one call at a time (originMutex).
+    // The hit-origin RNTuple, filled under originMutex, one event at a time.
     std::unique_ptr<Tuple> originTuple;
     std::mutex originMutex;
-    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string>, int> originPasses;
+    std::map<EventKey, int> originPasses;
+
+    // A table that came before its event's map: the trace's batch, or a copy of the truth or hit-origin tables.
+    struct Waiting {
+      std::shared_ptr<Batch> trace;
+      std::shared_ptr<JuiceTruthTables> truth;
+      std::shared_ptr<JuiceHitOriginTables> origin;
+      int pass = 0;
+
+      std::string what() const {
+        if (trace)
+          return "the trace";
+        if (truth)
+          return "the truth '" + (truth->source.empty() ? std::string("tp") : truth->source) + "'";
+        return "the hit origin";
+      }
+    };
+    // Per event: its map of hit indices, once writeInputs() made it, and the tables that wait for it. Guarded by
+    // eventMutex, which is held only to look up, insert and take out.
+    struct EventHits {
+      std::shared_ptr<const HitIndexMap> map;
+      std::vector<Waiting> waiting;
+    };
+    std::map<EventKey, EventHits> events;
+    std::mutex eventMutex;
 
     // mutex guards everything below; fileMutex the writing into the file.
     std::mutex mutex;
     std::mutex fileMutex;
     std::condition_variable cvWork;  // a batch queued, or stopping
-    std::condition_variable cvFree;  // a batch released, or an error
-    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::string>, int> passes;
+    std::condition_variable cvFree;  // a batch written, or an error
+    std::map<EventKey, int> passes;
     long long nEvents = 0;
     bool closed = false;
     bool stopping = false;
@@ -743,14 +954,31 @@ namespace juice {
     std::vector<std::thread> workers;
     std::vector<std::vector<Tuple*>> workerTuples;
     std::vector<std::deque<std::shared_ptr<Batch>>> queues;
-    std::vector<std::shared_ptr<Batch>> freeBatches;
-    int nBatches = 0;
+    std::vector<std::shared_ptr<Batch>> freeBatches;  // written batches, kept for their vectors' capacity
+    int inFlight = 0;                                 // batches queued and not yet written
 
     void setError(std::exception_ptr e) {
       std::lock_guard<std::mutex> lock(mutex);
       if (!error)
         error = e;
       cvFree.notify_all();
+    }
+
+    // Throws when the writer is closed or a writer thread failed. Call under mutex.
+    void checkOpen(const char* call) const {
+      if (closed)
+        throw std::runtime_error(std::string("JuiceWriter::") + call + " after close");
+      if (error)
+        std::rethrow_exception(error);
+    }
+
+    // The event's map, or nullptr after adding w to the tables that wait for it.
+    std::shared_ptr<const HitIndexMap> mapOrWait(const EventKey& k, Waiting&& w) {
+      std::lock_guard<std::mutex> lock(eventMutex);
+      EventHits& e = events[k];
+      if (!e.map)
+        e.waiting.push_back(std::move(w));
+      return e.map;
     }
 
     void eventDone(Batch& b) {
@@ -770,6 +998,125 @@ namespace juice {
       onDone(*b.src, d);
     }
 
+    // Maps the hit indices of a trace's batch, then writes it: queues it for the writer threads, or fills every
+    // RNTuple here.
+    void writeTrace(const std::shared_ptr<Batch>& b, const HitIndexMap& m) {
+      for (TrHitMatch& r : b->recs.trHitMatches_)
+        r.hit = m.hit(r.layer, r.hit, "TrHitMatch");
+      for (TrBkFitUpdate& r : b->recs.trBkFitUpdates_)
+        r.hit = m.hit(r.layer, r.hit, "TrBkFitUpdate");
+      for (TrackRow& r : b->seeds)
+        m.apply(r, "Seeds");
+      for (TrackRow& r : b->tracks)
+        m.apply(r, "Tracks");
+
+      if (workers.empty()) {
+        // No writer threads: fills every RNTuple here, under the lock (write() is thread safe).
+        std::lock_guard<std::mutex> lock(mutex);
+        checkOpen("write");
+        for (auto& t : tuples)
+          t->fill(*b, fileMutex);
+        eventDone(*b);
+        return;
+      }
+      std::unique_lock<std::mutex> lock(mutex);
+      cvFree.wait(lock, [&] { return inFlight < opt.maxEventsInFlight || error || closed; });
+      checkOpen("write");
+      ++inFlight;
+      b->pending = queues.size();
+      for (auto& q : queues)
+        q.push_back(b);
+      lock.unlock();
+      cvWork.notify_all();
+    }
+
+    // Writes the truth tables t, a copy owned by the writer, with their hit indices mapped.
+    void writeTruth(JuiceTruthTables& t, int pass, const HitIndexMap& m) {
+      mapTruth(t, m);
+      const bool named = !t.source.empty() && t.source != "tp";
+      std::lock_guard<std::mutex> truthLock(truthMutex);
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        checkOpen("writeTruth");
+      }
+      std::vector<std::unique_ptr<Tuple>>* tt = &truthTuples;
+      if (named) {
+        auto it = sources.find(t.source);
+        if (it == sources.end()) {
+          // A new source: its RNTuples, appended to the file's order. Creating an RNTuple writes into the file.
+          std::lock_guard<std::mutex> fileLock(fileMutex);
+          TDirectory::TContext context;
+          TDirectory& dir = *file;
+          SourceTuples st;
+          const std::string& n = t.source;
+          st.tuples.push_back(std::make_unique<TruthHitsTuple>(dir, opt, "TruthHits_" + n));
+          st.tuples.push_back(std::make_unique<TrackTuple>(
+              ("SimTracks_" + n).c_str(), "the sim track's index, also its label", &Batch::simTracks, dir, opt));
+          st.tuples.push_back(std::make_unique<TruthSeedsTuple>(dir, opt, "TruthSeeds_" + n, true));
+          st.tuples.push_back(std::make_unique<SimHitStatesTuple>(dir, opt, "SimHitStates_" + n));
+          if (t.simTrackMap.present) {
+            for (const std::string& tn : t.simTrackMap.tp_names)
+              if (tn.empty() || !std::all_of(tn.begin(), tn.end(), [](char c) {
+                    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+                  }))
+                throw std::runtime_error("JuiceWriter::writeTruth: a tp_names entry of the source '" + n +
+                                         "' is not letters and digits");
+            st.tuples.push_back(
+                std::make_unique<SimTrackMapTuple>(dir, opt, "SimTrackMap_" + n, t.simTrackMap.tp_names));
+            st.hasMap = true;
+          }
+          for (auto& x : st.tuples)
+            fileOrder.push_back(x.get());
+          it = sources.emplace(n, std::move(st)).first;
+        }
+        if (t.simTrackMap.present && !it->second.hasMap)
+          throw std::runtime_error("JuiceWriter::writeTruth: the source '" + t.source +
+                                   "' was created without a SimTrackMap; its first event must carry it");
+        tt = &it->second.tuples;
+      }
+      Batch b;
+      b.run = t.run;
+      b.lumi = t.lumi;
+      b.event = t.event;
+      b.module = t.module;
+      b.pass = pass;
+      b.truth = &t;
+      b.hitMap = &m;
+      setRows(b.simTracks, &t.simTracks);
+      for (TrackRow& r : b.simTracks)
+        m.apply(r, "SimTracks");
+      for (auto& x : *tt)
+        x->fill(b, fileMutex);
+    }
+
+    // Writes the hit-origin tables o, a copy owned by the writer, with their hit indices mapped.
+    void writeHitOrigin(JuiceHitOriginTables& o, int pass, const HitIndexMap& m) {
+      for (auto& l : o.layers)
+        m.apply(l.hit, l.layer, "TruthHitOrigin");
+      std::lock_guard<std::mutex> originLock(originMutex);
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        checkOpen("writeHitOrigin");
+      }
+      Batch b;
+      b.run = o.run;
+      b.lumi = o.lumi;
+      b.event = o.event;
+      b.module = o.module;
+      b.pass = pass;
+      b.origin = &o;
+      b.hitMap = &m;
+      originTuple->fill(b, fileMutex);
+    }
+
+    // "<key>: the trace, the truth 'tp', ..." for the tables that wait in e.
+    static std::string waitingString(const EventKey& k, const EventHits& e) {
+      std::string s = keyString(k) + ":";
+      for (std::size_t i = 0; i < e.waiting.size(); ++i)
+        s += (i ? ", " : " ") + e.waiting[i].what();
+      return s;
+    }
+
     void workerLoop(int w) {
       for (;;) {
         std::shared_ptr<Batch> b;
@@ -783,7 +1130,7 @@ namespace juice {
           queues[w].pop_front();
           failed = bool(error);
         }
-        // After an error the batches are still taken and released, so that write() does not wait for ever.
+        // After an error the batches are still taken and released, so that a queueing call does not wait for ever.
         if (!failed) {
           try {
             for (Tuple* t : workerTuples[w])
@@ -793,7 +1140,7 @@ namespace juice {
           }
         }
         // The last thread to finish a batch reports it. That thread fills the next batch only after the report, so
-        // the reports come one at a time and in the order of the write() calls.
+        // the reports come one at a time and in the order the batches were queued.
         if (--b->pending == 0) {
           try {
             eventDone(*b);
@@ -802,7 +1149,9 @@ namespace juice {
           }
           b->release();
           std::lock_guard<std::mutex> lock(mutex);
-          freeBatches.push_back(std::move(b));
+          --inFlight;
+          if ((int)freeBatches.size() < opt.maxEventsInFlight)
+            freeBatches.push_back(std::move(b));
           cvFree.notify_all();
         }
       }
@@ -830,9 +1179,10 @@ namespace juice {
       throw std::runtime_error("JuiceWriter: cannot create " + fileName);
     TDirectory& dir = *I.file;
 
-    // The RNTuples are created, and committed at close, in the order the file has always had them; InputSeeds came
-    // last. Without the trace, the record RNTuples, Events, Seeds and Tracks are not created. The list for the
-    // threads orders them by size.
+    // Format first. The RNTuples are created, and committed at close, in the file's order. Without the trace, the
+    // record RNTuples, Events, Seeds and Tracks are not created. The list for the threads orders them by size.
+    I.formatTuple = std::make_unique<FormatTuple>(dir, I.opt, I.fileMutex);
+    I.fileOrder.push_back(I.formatTuple.get());
     if (I.opt.trace) {
       using TS = mkfit::TraceStore;
       auto metas = std::make_unique<RecordTuple<TrCandMeta>>("TrCandMeta", &TS::trCandMetas_, dir, I.opt);
@@ -847,16 +1197,17 @@ namespace juice {
           "Seeds", "the seed's index after mkFit's seed cleaning, TrCandMeta::seed", &Batch::seeds, dir, I.opt);
       auto tracks =
           std::make_unique<TrackTuple>("Tracks", "the track's index in mkFit's output", &Batch::tracks, dir, I.opt);
-      I.fileOrder = {metas.get(),
-                     stages.get(),
-                     states.get(),
-                     searches.get(),
-                     hits.get(),
-                     kalman.get(),
-                     bkfit.get(),
-                     events.get(),
-                     seeds.get(),
-                     tracks.get()};
+      for (Tuple* t : {static_cast<Tuple*>(metas.get()),
+                       static_cast<Tuple*>(stages.get()),
+                       static_cast<Tuple*>(states.get()),
+                       static_cast<Tuple*>(searches.get()),
+                       static_cast<Tuple*>(hits.get()),
+                       static_cast<Tuple*>(kalman.get()),
+                       static_cast<Tuple*>(bkfit.get()),
+                       static_cast<Tuple*>(events.get()),
+                       static_cast<Tuple*>(seeds.get()),
+                       static_cast<Tuple*>(tracks.get())})
+        I.fileOrder.push_back(t);
       I.tuples.push_back(std::move(searches));
       I.tuples.push_back(std::move(states));
       I.tuples.push_back(std::move(hits));
@@ -878,7 +1229,6 @@ namespace juice {
     auto origin = std::make_unique<HitOriginTuple>(dir, I.opt);
     auto inputSeeds = std::make_unique<TrackTuple>(
         "InputSeeds", "the seed's index in the input seed collection", &Batch::inputSeeds, dir, I.opt);
-    // Added after the older ones, so that those keep their place in the file.
     auto outputTracks = std::make_unique<TrackTuple>(
         "OutputTracks", "the track's index in the MkFitProducer's output", &Batch::outputTracks, dir, I.opt);
     auto moduleConfig = std::make_unique<ModuleConfigTuple>(dir, I.opt);
@@ -930,35 +1280,21 @@ namespace juice {
   int JuiceWriter::write(const mkfit::TraceStore& s, const mkfit::TraceEventInfo& info) {
     Impl& I = *m_impl;
     const auto t0 = Clock::now();
-    std::unique_lock<std::mutex> lock(I.mutex);
     if (!I.opt.trace)
       throw std::runtime_error("JuiceWriter::write: the file was opened without the trace");
-    if (I.closed)
-      throw std::runtime_error("JuiceWriter::write after close");
-    if (I.error)
-      std::rethrow_exception(I.error);
-
-    std::shared_ptr<Batch> sb;
-    Batch* b;
-    Batch local;  // when writing here
-    const bool async = !I.workers.empty();
-    if (async) {
-      I.cvFree.wait(
-          lock, [&] { return !I.freeBatches.empty() || I.nBatches < I.opt.maxEventsInFlight || I.error || I.closed; });
-      if (I.closed)
-        throw std::runtime_error("JuiceWriter::write after close");
-      if (I.error)
-        std::rethrow_exception(I.error);
+    const EventKey k{info.run, info.lumi, info.event, std::string(info.module)};
+    std::shared_ptr<Batch> b;
+    {
+      std::lock_guard<std::mutex> lock(I.mutex);
+      I.checkOpen("write");
       if (!I.freeBatches.empty()) {
-        sb = std::move(I.freeBatches.back());
+        b = std::move(I.freeBatches.back());
         I.freeBatches.pop_back();
       } else {
-        sb = std::make_shared<Batch>();
-        ++I.nBatches;
+        b = std::make_shared<Batch>();
       }
-      b = sb.get();
-    } else {
-      b = &local;
+      b->pass = I.passes[k]++;
+      ++I.nEvents;
     }
 
     b->tCall = t0;
@@ -966,7 +1302,6 @@ namespace juice {
     b->lumi = info.lumi;
     b->event = info.event;
     b->module.assign(info.module);
-    b->pass = I.passes[{info.run, info.lumi, info.event, b->module}]++;
     b->nSeedsIn = info.n_seeds_in;
     b->nSeeds = info.seeds ? info.seeds->size() : 0;
     b->nTracks = info.out_tracks ? info.out_tracks->size() : 0;
@@ -986,34 +1321,23 @@ namespace juice {
     }
     setRows(b->seeds, info.seeds);
     setRows(b->tracks, info.out_tracks);
-    ++I.nEvents;
+    // Take the records; the store gets the batch's empty vectors, with their capacity.
+    b->recs.trCandMetas_.swap(s.trCandMetas_);
+    b->recs.trCandStages_.swap(s.trCandStages_);
+    b->recs.trCandStates_.swap(s.trCandStates_);
+    b->recs.trLayerSearches_.swap(s.trLayerSearches_);
+    b->recs.trHitMatches_.swap(s.trHitMatches_);
+    b->recs.trKalmanUpdates_.swap(s.trKalmanUpdates_);
+    b->recs.trBkFitUpdates_.swap(s.trBkFitUpdates_);
+    b->src = &b->recs;
+    b->takeMs = msSince(t0);
     const int pass = b->pass;
 
-    if (async) {
-      // Take the records; the store gets the batch's empty vectors, with their capacity.
-      b->recs.trCandMetas_.swap(s.trCandMetas_);
-      b->recs.trCandStages_.swap(s.trCandStages_);
-      b->recs.trCandStates_.swap(s.trCandStates_);
-      b->recs.trLayerSearches_.swap(s.trLayerSearches_);
-      b->recs.trHitMatches_.swap(s.trHitMatches_);
-      b->recs.trKalmanUpdates_.swap(s.trKalmanUpdates_);
-      b->recs.trBkFitUpdates_.swap(s.trBkFitUpdates_);
-      b->src = &b->recs;
-      b->pending = I.queues.size();
-      b->takeMs = msSince(t0);
-      for (auto& q : I.queues)
-        q.push_back(sb);
-      lock.unlock();
-      I.cvWork.notify_all();
-      return pass;
-    }
-
-    // No writer threads: fill every RNTuple here, under the lock (write() is thread safe).
-    b->src = &s;
-    for (auto& t : I.tuples)
-      t->fill(*b, I.fileMutex);
-    b->takeMs = msSince(t0);
-    I.eventDone(*b);
+    Impl::Waiting w;
+    w.trace = b;
+    w.pass = pass;
+    if (auto m = I.mapOrWait(k, std::move(w)))
+      I.writeTrace(b, *m);
     return pass;
   }
 
@@ -1025,115 +1349,139 @@ namespace juice {
         }))
       throw std::runtime_error("JuiceWriter::writeTruth: the truth source '" + truth.source +
                                "' is not letters and digits");
-    std::lock_guard<std::mutex> truthLock(I.truthMutex);
-    Batch b;
+    const EventKey k{truth.run, truth.lumi, truth.event, truth.module};
+    int pass;
     {
-      std::lock_guard<std::mutex> lock(I.mutex);
-      if (I.closed)
-        throw std::runtime_error("JuiceWriter::writeTruth after close");
-      if (I.error)
-        std::rethrow_exception(I.error);
-    }
-    b.module = truth.module;
-    std::vector<std::unique_ptr<Tuple>>* tuples = &I.truthTuples;
-    if (named) {
-      auto it = I.sources.find(truth.source);
-      if (it == I.sources.end()) {
-        // A new source: its RNTuples, appended to the file's order. Creating an RNTuple writes into the file.
-        std::lock_guard<std::mutex> fileLock(I.fileMutex);
-        TDirectory::TContext context;
-        TDirectory& dir = *I.file;
-        Impl::SourceTuples st;
-        const std::string& n = truth.source;
-        st.tuples.push_back(std::make_unique<TruthHitsTuple>(dir, I.opt, "TruthHits_" + n));
-        st.tuples.push_back(std::make_unique<TrackTuple>(
-            ("SimTracks_" + n).c_str(), "the sim track's index, also its label", &Batch::simTracks, dir, I.opt));
-        st.tuples.push_back(std::make_unique<TruthSeedsTuple>(dir, I.opt, "TruthSeeds_" + n, true));
-        st.tuples.push_back(std::make_unique<SimHitStatesTuple>(dir, I.opt, "SimHitStates_" + n));
-        if (truth.simTrackMap.present) {
-          for (const std::string& tn : truth.simTrackMap.tp_names)
-            if (tn.empty() || !std::all_of(tn.begin(), tn.end(), [](char c) {
-                  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-                }))
-              throw std::runtime_error("JuiceWriter::writeTruth: a tp_names entry of the source '" + n +
-                                       "' is not letters and digits");
-          st.tuples.push_back(
-              std::make_unique<SimTrackMapTuple>(dir, I.opt, "SimTrackMap_" + n, truth.simTrackMap.tp_names));
-          st.hasMap = true;
-        }
-        for (auto& t : st.tuples)
-          I.fileOrder.push_back(t.get());
-        it = I.sources.emplace(n, std::move(st)).first;
+      std::lock_guard<std::mutex> truthLock(I.truthMutex);
+      {
+        std::lock_guard<std::mutex> lock(I.mutex);
+        I.checkOpen("writeTruth");
       }
-      if (truth.simTrackMap.present && !it->second.hasMap)
-        throw std::runtime_error("JuiceWriter::writeTruth: the source '" + truth.source +
-                                 "' was created without a SimTrackMap; its first event must carry it");
-      b.pass = it->second.passes[{truth.run, truth.lumi, truth.event, b.module}]++;
-      tuples = &it->second.tuples;
-    } else {
-      b.pass = I.truthPasses[{truth.run, truth.lumi, truth.event, b.module}]++;
+      pass = I.truthPasses[{named ? truth.source : std::string(), k}]++;
     }
-    b.run = truth.run;
-    b.lumi = truth.lumi;
-    b.event = truth.event;
-    b.truth = &truth;
-    setRows(b.simTracks, &truth.simTracks);
-    for (auto& t : *tuples)
-      t->fill(b, I.fileMutex);
-    return b.pass;
+    auto t = std::make_shared<JuiceTruthTables>(truth);
+    Impl::Waiting w;
+    w.truth = t;
+    w.pass = pass;
+    if (auto m = I.mapOrWait(k, std::move(w)))
+      I.writeTruth(*t, pass, *m);
+    return pass;
   }
 
-  int JuiceWriter::writeInputs(const JuiceInputTables& inputs, bool* geomWritten) {
+  int JuiceWriter::writeInputs(const JuiceInputTables& inputs,
+                               bool* geomWritten,
+                               std::vector<HitPositions>* hitPositionsOut) {
     Impl& I = *m_impl;
-    std::lock_guard<std::mutex> inputLock(I.inputMutex);
-    Batch b;
+    const EventKey k{inputs.run, inputs.lumi, inputs.event, inputs.module};
+    const std::string key = keyString(k);
+    auto map = std::make_shared<const HitIndexMap>(inputs, key);
+    const HitSource src(inputs);
+    const bool positions = hitPositionsOut != nullptr && src.ok;
+
+    // The event's map from here; the tables that waited for it are written below.
+    std::vector<Impl::Waiting> waiting;
     {
-      std::lock_guard<std::mutex> lock(I.mutex);
-      if (I.closed)
-        throw std::runtime_error("JuiceWriter::writeInputs after close");
-      if (I.error)
-        std::rethrow_exception(I.error);
-      b.module = inputs.module;
-      b.pass = I.inputPasses[{inputs.run, inputs.lumi, inputs.event, b.module}]++;
+      std::lock_guard<std::mutex> lock(I.eventMutex);
+      Impl::EventHits& e = I.events[k];
+      if (e.map)
+        throw std::runtime_error("JuiceWriter::writeInputs: " + key + " has inputs already in this event");
+      e.map = map;
+      waiting.swap(e.waiting);
     }
-    b.run = inputs.run;
-    b.lumi = inputs.lumi;
-    b.event = inputs.event;
-    b.inputs = &inputs;
-    setRows(b.inputSeeds, inputs.input_seeds);
-    setRows(b.outputTracks, inputs.output_tracks);
-    b.writeGeom = inputs.geom_bin != nullptr && !inputs.geom_md5.empty() && !I.geomMd5s.count(inputs.geom_md5);
-    b.writeConfig = inputs.write_config && !I.configModules.count(inputs.module);
-    for (auto& t : I.inputTuples)
-      t->fill(b, I.fileMutex);
-    if (b.writeGeom)
-      I.geomMd5s.insert(inputs.geom_md5);
-    if (b.writeConfig)
-      I.configModules.insert(inputs.module);
-    if (geomWritten)
-      *geomWritten = b.writeGeom;
-    return b.pass;
+
+    int pass;
+    {
+      std::lock_guard<std::mutex> inputLock(I.inputMutex);
+      Batch b;
+      {
+        std::lock_guard<std::mutex> lock(I.mutex);
+        I.checkOpen("writeInputs");
+        pass = I.inputPasses[k]++;
+      }
+      b.module = inputs.module;
+      b.pass = pass;
+      b.run = inputs.run;
+      b.lumi = inputs.lumi;
+      b.event = inputs.event;
+      b.inputs = &inputs;
+      b.hitMap = map.get();
+      setRows(b.inputSeeds, inputs.input_seeds);
+      setRows(b.outputTracks, inputs.output_tracks);
+      if (positions) {
+        hitPositionsOut->push_back(hitPositions("InputSeeds", pass, b.inputSeeds, src, key));
+        hitPositionsOut->push_back(hitPositions("OutputTracks", pass, b.outputTracks, src, key));
+      }
+      for (TrackRow& r : b.inputSeeds)
+        map->apply(r, "InputSeeds");
+      for (TrackRow& r : b.outputTracks)
+        map->apply(r, "OutputTracks");
+      b.writeGeom = inputs.geom_bin != nullptr && !inputs.geom_md5.empty() && !I.geomMd5s.count(inputs.geom_md5);
+      b.writeConfig = inputs.write_config && !I.configModules.count(inputs.module);
+      for (auto& t : I.inputTuples)
+        t->fill(b, I.fileMutex);
+      if (b.writeGeom)
+        I.geomMd5s.insert(inputs.geom_md5);
+      if (b.writeConfig)
+        I.configModules.insert(inputs.module);
+      if (geomWritten)
+        *geomWritten = b.writeGeom;
+    }
+
+    for (Impl::Waiting& w : waiting) {
+      if (w.trace) {
+        if (positions) {
+          hitPositionsOut->push_back(hitPositions("Seeds", w.pass, w.trace->seeds, src, key));
+          hitPositionsOut->push_back(hitPositions("Tracks", w.pass, w.trace->tracks, src, key));
+        }
+        I.writeTrace(w.trace, *map);
+      } else if (w.truth) {
+        I.writeTruth(*w.truth, w.pass, *map);
+      } else {
+        I.writeHitOrigin(*w.origin, w.pass, *map);
+      }
+    }
+    return pass;
   }
 
   int JuiceWriter::writeHitOrigin(const JuiceHitOriginTables& origin) {
     Impl& I = *m_impl;
-    std::lock_guard<std::mutex> originLock(I.originMutex);
-    Batch b;
+    const EventKey k{origin.run, origin.lumi, origin.event, origin.module};
+    int pass;
     {
-      std::lock_guard<std::mutex> lock(I.mutex);
-      if (I.closed)
-        throw std::runtime_error("JuiceWriter::writeHitOrigin after close");
-      if (I.error)
-        std::rethrow_exception(I.error);
-      b.module = origin.module;
-      b.pass = I.originPasses[{origin.run, origin.lumi, origin.event, b.module}]++;
+      std::lock_guard<std::mutex> originLock(I.originMutex);
+      {
+        std::lock_guard<std::mutex> lock(I.mutex);
+        I.checkOpen("writeHitOrigin");
+      }
+      pass = I.originPasses[k]++;
     }
-    b.run = origin.run;
-    b.lumi = origin.lumi;
-    b.event = origin.event;
-    b.origin = &origin;
-    I.originTuple->fill(b, I.fileMutex);
-    return b.pass;
+    auto o = std::make_shared<JuiceHitOriginTables>(origin);
+    Impl::Waiting w;
+    w.origin = o;
+    w.pass = pass;
+    if (auto m = I.mapOrWait(k, std::move(w)))
+      I.writeHitOrigin(*o, pass, *m);
+    return pass;
+  }
+
+  void JuiceWriter::endEvent(unsigned int run, unsigned int lumi, unsigned long long event) {
+    Impl& I = *m_impl;
+    std::string waiting;
+    {
+      std::lock_guard<std::mutex> lock(I.eventMutex);
+      auto it = I.events.lower_bound(EventKey{run, lumi, event, std::string()});
+      while (it != I.events.end() && std::get<0>(it->first) == run && std::get<1>(it->first) == lumi &&
+             std::get<2>(it->first) == event) {
+        if (!it->second.waiting.empty())
+          waiting += (waiting.empty() ? "" : "; ") + Impl::waitingString(it->first, it->second);
+        it = I.events.erase(it);
+      }
+    }
+    if (!waiting.empty())
+      throw std::runtime_error(
+          "JuiceWriter: tables came without their event's inputs (writeInputs()), which number "
+          "the hits, and are not written: " +
+          waiting);
   }
 
   void JuiceWriter::close() {
@@ -1153,9 +1501,18 @@ namespace juice {
       w.join();
     I.workers.clear();
 
+    std::string waiting;
+    {
+      std::lock_guard<std::mutex> lock(I.eventMutex);
+      for (const auto& [k, e] : I.events)
+        if (!e.waiting.empty())
+          waiting += (waiting.empty() ? "" : "; ") + Impl::waitingString(k, e);
+      I.events.clear();
+    }
+
     {
       // No writeTruth(), writeInputs() or writeHitOrigin() is filling their RNTuples any more: they check closed under
-      // the same locks.
+      // these locks.
       std::lock_guard<std::mutex> truthLock(I.truthMutex);
       std::lock_guard<std::mutex> inputLock(I.inputMutex);
       std::lock_guard<std::mutex> originLock(I.originMutex);
@@ -1165,6 +1522,7 @@ namespace juice {
       for (Tuple* t : I.fileOrder)
         t->commit();
       I.fileOrder.clear();
+      I.formatTuple.reset();
       I.tuples.clear();
       I.truthTuples.clear();
       I.sources.clear();
@@ -1175,6 +1533,11 @@ namespace juice {
     }
     if (I.error)
       std::rethrow_exception(I.error);
+    if (!waiting.empty())
+      throw std::runtime_error(
+          "JuiceWriter::close: tables came without their event's inputs (writeInputs()), which "
+          "number the hits, and are not written: " +
+          waiting);
   }
 
 }  // namespace juice

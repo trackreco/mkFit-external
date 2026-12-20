@@ -614,9 +614,7 @@ namespace juice {
       if (rh.layer < 0)
         continue;
       auto& L = T.layers.at(rh.layer);
-      L.n_hits = std::max(L.n_hits, rh.idx + 1);
       auto& S = T.simHitStates.at(rh.layer);
-      S.n_hits = std::max(S.n_hits, rh.idx + 1);
       if (rh.shs.empty())
         continue;
       ++nHitsSimHit;

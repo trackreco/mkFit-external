@@ -216,7 +216,6 @@ namespace juice {
           continue;
         ++nHits;
         auto& L = T.layers.at(ilay);
-        L.n_hits = std::max(L.n_hits, i + 1);
         const TrackingRecHit* rh = clusterIndex.hits()[i];
         const OmniClusterRef& cl = static_cast<const BaseTrackerRecHit*>(rh)->firstClusterRef();
         cands.clear();

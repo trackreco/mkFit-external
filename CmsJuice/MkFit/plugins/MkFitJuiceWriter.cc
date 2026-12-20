@@ -19,6 +19,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace juice {
 
@@ -47,6 +48,7 @@ namespace juice {
       throw cms::Exception("Configuration") << "MkFitJuiceWriter: another mkFit trace sink is registered";
     mkfit::set_trace_sink([this](const mkfit::TraceStore& s, const mkfit::TraceEventInfo& i) { writer_->write(s, i); });
 #endif
+    iAR.watchPostEvent(this, &MkFitJuiceWriter::postEvent);
     iAR.watchPostEndJob(this, &MkFitJuiceWriter::finish);
     edm::LogInfo("MkFitJuiceWriter") << "writing " << (options_.trace ? "the mkFit trace and the dump" : "the dump")
                                      << " to " << fileName_ << " (compression " << options_.compression
@@ -96,13 +98,44 @@ namespace juice {
   int MkFitJuiceWriter::writeInputs(const JuiceInputTables& inputs, bool* geomWritten) {
     if (!writer_)
       throw cms::Exception("LogicError") << "MkFitJuiceWriter: the file is not open";
-    return writer_->writeInputs(inputs, geomWritten);
+    std::vector<JuiceWriter::HitPositions> positions;
+    const int pass = writer_->writeInputs(inputs, geomWritten, &positions);
+    std::ostringstream os;
+    for (const auto& p : positions) {
+      char buf[512];
+      std::snprintf(buf,
+                    sizeof(buf),
+                    "MKFITJUICE hitpos %u:%u:%llu %s %s pass=%d tracks=%lld hits=%lld hash=%016llx",
+                    inputs.run,
+                    inputs.lumi,
+                    inputs.event,
+                    inputs.module.c_str(),
+                    p.table.c_str(),
+                    p.pass,
+                    p.n_tracks,
+                    p.n_hits,
+                    (unsigned long long)p.hash);
+      os << buf << "\n";
+    }
+    std::lock_guard<std::mutex> lock(printMutex_);
+    std::cout << os.str() << std::flush;
+    return pass;
   }
 
   int MkFitJuiceWriter::writeHitOrigin(const JuiceHitOriginTables& origin) {
     if (!writer_)
       throw cms::Exception("LogicError") << "MkFitJuiceWriter: the file is not open";
     return writer_->writeHitOrigin(origin);
+  }
+
+  void MkFitJuiceWriter::postEvent(edm::StreamContext const& sc) {
+    if (!writer_)
+      return;
+    try {
+      writer_->endEvent(sc.eventID().run(), sc.eventID().luminosityBlock(), sc.eventID().event());
+    } catch (std::exception const& e) {
+      throw cms::Exception("LogicError") << "MkFitJuiceWriter: " << e.what();
+    }
   }
 
   void MkFitJuiceWriter::finish() {

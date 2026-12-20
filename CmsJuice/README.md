@@ -45,15 +45,27 @@ the file also gets the trace of every `MkFitProducer`.
 One ROOT file of RNTuples per job, each keyed by run, lumi, event, the `MkFitProducer`'s label and a pass (repeats of
 an event, as in a looper):
 
-- **mkFit's inputs** (`MkFitJuiceInputs`, no simulation needed): `Hits` (per layer, each hit as mkFit has it, with the
-  CMSSW DetId, the charge slot `charge_raw` and the cluster's spans), `Inputs` (the beam spot, the dead bins, the
-  geometry's md5 and stamp), `Geometry` (the job's `TrackerInfo` as `write_bin_file()` writes it, once per md5) and
-  `InputSeeds` (the seeds as `MkFitProducer` receives them, before its seed cleaning);
+- **mkFit's inputs** (`MkFitJuiceInputs`, no simulation needed): `Hits` (per layer, each hit as mkFit has it, with
+  its index in CMSSW, the CMSSW DetId, the packed charge `charge_slot` and the cluster's spans), `Inputs` (the beam
+  spot, the dead bins, the geometry's md5 and stamp), `Geometry` (the job's `TrackerInfo` as `write_bin_file()` writes
+  it, once per md5), `InputSeeds` (the seeds as `MkFitProducer` receives them, before its seed cleaning),
+  `OutputTracks` (the producer's output tracks, after its duplicate cleaner) and `ModuleConfig` (the producer's
+  settings, once per label);
 - **the truth**, by source: "tp" in `TruthHits`, `SimTracks`, `TruthSeeds`; any other source in the same tables with
   the suffix `_<source>`, plus `SimHitStates_<source>` and, for "sim", `SimTrackMap_<source>`;
 - **the origin of each hit's charge** (`MkFitJuiceHitOrigin`): `TruthHitOrigin`;
 - **in a trace build, the trace**: one RNTuple per record type (`TrCandMeta` ... `TrBkFitUpdate`), `Events`, and the
   cleaned seeds and output tracks, `Seeds` and `Tracks`.
+
+The file starts with `Format`, one entry: the version of the layout and what a hit index in the file is. A hit's
+index is its position in the `Hits` row of its layer, event and module, so each layer's hits are numbered from 0 in
+the order of `Hits`; `Hits.idx` keeps the hit's index in CMSSW, the index of its cluster in the pixel or
+outer-tracker cluster collection. The modules give the writer CMSSW's indices, and the writer maps every hit index of
+the file when it writes it: those of the tracks (`Seeds`, `Tracks`, `SimTracks*`, `InputSeeds`, `OutputTracks`,
+`TruthSeeds_<source>`), of the truth and hit-origin tables, and of the trace's hit matches and backward-fit updates.
+A table of an event that comes before `MkFitJuiceInputs` gives the event's hits waits in the writer until then, so a
+job that writes the truth, the hit origin or the trace must write the inputs too; otherwise the job fails at the end
+of the event.
 
 The layout, field by field, is in `MkFit/interface/JuiceWriter.h`; it is the one description, kept with the code that
 writes it.
