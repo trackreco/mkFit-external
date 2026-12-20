@@ -87,17 +87,18 @@ An `EDLooper` that re-runs one event of a cmsRun job with edited mkFit configura
 full-framework mode did, scripted (`edits`) or interactively (`controlDir`, client `scripts/fwffLooperCtl.py`):
 `FWFFMkFitLooper`, the digest of mkFit's output per event `MkFitOutputDigest`, and the service `MkFitV2p2Knobs`.
 `python/customizeFWFFLooper.py` attaches them; its docstring is the usage. It builds with the CMSSW of
-`v2p2-bench-trace`. Three changes to CMSSW, all on the branch `fwff-bench` of https://github.com/osschar/cmssw, make it
-complete:
+`v2p2-bench-trace` and uses two of its changes, and builds without them too:
 
-- three fixes in `FWCore/Framework` for rebuilding a module in a looper. Without them, set
-  `process.options.wantSummary = False` (after a rebuild the end-of-job summary reads freed memory), a replaced
-  module gets no `endStream` and no `endJob`, and an `@alpaka` module cannot be rebuilt;
 - the iteration configuration in a record of its own, `MkFitIterationConfigRecord` (`RecoTracker/MkFit`), which the
   looper finds by name and resets after a JSON edit. Without it the looper resets `TrackerRecoGeometryRecord`, which
   also makes the tracker reco geometry, mkFit's and LST's, again: about 0.8 s more per JSON edit at the phase-2 HLT;
 - mkFit's V2p2 knobs by name (`RecoTracker/MkFitCore/interface/V2p2Knobs.h`), settable in a build with
   `USER_CXXFLAGS=-DMKFIT_V2P2_MUTABLE`. Without the header, knob edits are refused.
+
+Three fixes in `FWCore/Framework` for rebuilding a module in a looper are on the branch `fwff-bench` of
+https://github.com/osschar/cmssw, not in CMSSW. Without them, set `process.options.wantSummary = False` (after a
+rebuild the end-of-job summary reads freed memory); a replaced module gets no `endStream` and no `endJob`, and an
+`@alpaka` module cannot be rebuilt. Until CMSSW has the fixes, rebuild no LST module in the looper.
 
 ## History
 
