@@ -91,37 +91,13 @@ Example:
 
 ## Trace files: a trace from cmsRun
 
-`TraceFile.{h,cc}` read and write the layout of CmsJuice's `MkFit` package
-(`JuiceWriter`, the cmsRun service `MkFitJuiceWriter`): one RNTuple per
-record type, named as the record, a row per record with the fields `run`,
-`lumi`, `event`, `module`, `pass` and the record as `rec`, in store order; and
-the RNTuple `Events`, one row per traced event (the five keys, `n_seeds_in`,
-`n_seeds`, `n_tracks`, the record counts `n_TrCandMeta` ..., `out_labels`).
-The layout is CMSSW's; a change there must be made here too.
-
-Since 2026-11-24 a file also has the RNTuples `Seeds` and `Tracks` (the seeds
-after cleaning, which `TrCandMeta::seed` indexes, and the output tracks, a row
-per track: `idx`, `label`, `state`, `chi2`, `score`, `status`, `n_found`,
-`hit_lyr`, `hit_idx`) and, when the writing job had truth, `TruthHits` (a row
-per layer: the hits with a sim track and that track), `SimTracks` (the sim
-tracks, as `Seeds`) and `TruthSeeds` (a row per input seed: its sim track by
-the writer's association). In cmsRun the module `MkFitJuiceTruthTP` makes the
-truth as the tracking ntuple and `writeMemoryFile` do (CMSSW's
-`CmsJuice/MkFit/plugins/MkFitJuiceTruthTP.cc` says how, and where it differs).
-The truth has passes of its own, matched to the records' by the key.
-
-Since 2026-11-26 the truth is a named source. The tables above are the source
-"tp". Any other source has `TruthHits_<source>`, `SimTracks_<source>` and
-`TruthSeeds_<source>` (the same fields, and the input seeds' hits as `hit_lyr`,
-`hit_idx`), and `SimHitStates_<source>` (per hit the sim hit the source chose:
-`Event::simHitStates_`, and the state at it, `Event::simTrackStates_`). In
-cmsRun the module `MkFitJuiceTruthNtuple` writes the source "ntuple": what the
-tracking ntuple and `writeMemoryFile` give a sample, made in memory.
-`trace_file_truth_sources()` lists a file's sources; `trace_file_load_extras()`
-reads one by name (default "tp"); `s.TraceReadFile()`,
-`s.TraceHitOriginReport()` and `s.TraceCompareFile()` take it as an argument of
-an overload. `s.TraceTruthCompare()` compares a source with the truth of a
-sample's event of the same physics event (`TraceTruthCompare.{h,cc}`).
+`TraceFile.{h,cc}` read and write the event file of CmsJuice (`CmsJuice/README.md` says what it holds,
+`CmsJuice/MkFit/interface/JuiceWriter.h` its layout field by field): the trace's records, `Events`, `Seeds` and
+`Tracks`, the truth by source, the hits and inputs, the geometry and the hit origin. A change of the layout there must
+be made here too. `trace_file_truth_sources()` lists a file's truth sources and `trace_file_load_extras()` reads one by
+name (default "tp"); `s.TraceReadFile()`, `s.TraceHitOriginReport()` and `s.TraceCompareFile()` take the source as an
+argument of an overload. `s.TraceTruthCompare()` compares a source with the truth of a sample's event of the same
+physics event (`TraceTruthCompare.{h,cc}`).
 
 - `trace_file_events()` reads `Events`; `trace_file_load()` fills one
   `TraceStore` per row with that event's records and checks every record's key

@@ -177,6 +177,9 @@ Two READMEs map the tools for measuring the v2p2 finder from the standalone shel
 - [RecoTracker/MkFitCore/standalone/RdfTrace/README.md](RecoTracker/MkFitCore/standalone/RdfTrace/README.md):
   the trace of the v2p2 search (`EVENT_RDF_TRACE`) and its RDataFrame analysis.
 
+[CmsJuice/README.md](CmsJuice/README.md) is the one place for CmsJuice: the event file written from CMSSW (mkFit's
+inputs, the truth and, in a trace build, the trace), how to write and read it, and the looper.
+
 The shell keeps a record of each iteration it runs, `Event::iterations_` (`IterationRecord` in
 [RecoTracker/MkFitCore/standalone/Event.h](RecoTracker/MkFitCore/standalone/Event.h)): the seeds given to mkFit, after
 cleaning and selection; the tracks after the forward search, the backward fit and the backward search, one slot per

@@ -24,6 +24,49 @@ headers. The standalone itself needs no link.
 the branch `v2p2-bench-trace` of https://github.com/trackreco/cmssw. For the trace, build `RecoTracker/MkFitCore`,
 `RecoTracker/MkFitCMS`, `RecoTracker/MkFit` and CmsJuice with `USER_CXXFLAGS=-DMKFIT_TRACE`.
 
+## Writing an event file
+
+`MkFit/python/customizeJuice.py` attaches the writer and the modules that fill the file to a cmsRun job; its
+docstring lists the options. For example, in the offline reconstruction of the phase-2 RAW files, every truth source,
+the origin of the hits' charge and the pileup's mixing replayed in the job:
+
+```
+from CmsJuice.MkFit.customizeJuice import customizeJuice
+process = customizeJuice(process, 'juice.root', truth = ['tp', 'ntuple', 'sim'], origin = True,
+                         pileup = 'playback', playbackLFNs = 'pu-lfns.txt')
+```
+
+The inputs alone (`customizeJuice(process, 'juice.root')`) need no simulation. At the HLT the modules record
+`hltInitialStepTrackCandidatesMkFit` when the process has it. In a build with `-DMKFIT_TRACE`
+the file also gets the trace of every `MkFitProducer`.
+
+## What the file holds
+
+One ROOT file of RNTuples per job, each keyed by run, lumi, event, the `MkFitProducer`'s label and a pass (repeats of
+an event, as in a looper):
+
+- **mkFit's inputs** (`MkFitJuiceInputs`, no simulation needed): `Hits` (per layer, each hit as mkFit has it, with the
+  CMSSW DetId, the charge slot `charge_raw` and the cluster's spans), `Inputs` (the beam spot, the dead bins, the
+  geometry's md5 and stamp), `Geometry` (the job's `TrackerInfo` as `write_bin_file()` writes it, once per md5) and
+  `InputSeeds` (the seeds as `MkFitProducer` receives them, before its seed cleaning);
+- **the truth**, by source: "tp" in `TruthHits`, `SimTracks`, `TruthSeeds`; any other source in the same tables with
+  the suffix `_<source>`, plus `SimHitStates_<source>` and, for "sim", `SimTrackMap_<source>`;
+- **the origin of each hit's charge** (`MkFitJuiceHitOrigin`): `TruthHitOrigin`;
+- **in a trace build, the trace**: one RNTuple per record type (`TrCandMeta` ... `TrBkFitUpdate`), `Events`, and the
+  cleaned seeds and output tracks, `Seeds` and `Tracks`.
+
+The layout, field by field, is in `MkFit/interface/JuiceWriter.h`; it is the one description, kept with the code that
+writes it.
+
+## Reading it in the standalone
+
+`RecoTracker/MkFitCore/standalone/RdfTrace/TraceFile` reads the file into the standalone's `Event`s, one per traced
+event, each with one iteration record (the cleaned seeds, the output tracks as its final tracks), the hits, the beam
+spot and the truth of a chosen source; `Shell::TraceReadFile()` loads a file and runs `AnRun` over it, and
+`TraceCompare`, `TraceTruthCompare` and `TraceHitOrigin` compare a file with the standalone and report on the truth.
+`RdfTrace/README.md`, section "Trace files", has the details. These tools are on the branch `fwff-bench` of
+https://github.com/osschar/mkFit-external, not yet on `v2p2-bench-trace`.
+
 ## The package `CmsJuice/MkFit`
 
 | module | writes |
@@ -36,10 +79,7 @@ the branch `v2p2-bench-trace` of https://github.com/trackreco/cmssw. For the tra
 | `MkFitJuiceHitOrigin` | the origin of each hit's charge: own ionisation, secondaries, pileup |
 | `MkFitJuiceCrossingFrame*` | helpers that make the pileup's sim hits available from a replay of the mixing |
 | `mkFitTraceDigest` (binary) | a digest of the trace in a file, to compare it with the in-memory one |
-
-The layout of the file, RNTuple by RNTuple, is described in `MkFit/interface/JuiceWriter.h`. The standalone reads
-it with `RdfTrace/TraceFile`, which is on the branch `fwff-bench` of https://github.com/osschar/mkFit-external and not
-yet on `v2p2-bench-trace`.
+| `customizeJuice` (`python/customizeJuice.py`) | attaches the writer and the modules above to a job |
 
 ## The package `CmsJuice/Looper`
 
